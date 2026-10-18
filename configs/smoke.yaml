@@ -1,0 +1,5 @@
+# Tiny CPU run on synthetic cracks, to check the pipeline end to end.
+_base_: base.yaml
+data: {split_dir: splits/synth_s0, train_crop: 128, workers: 0}
+model: {pretrained: false}
+train: {epochs: 2, batch_size: 4, val_every: 1, warmup_epochs: 0, amp: false}

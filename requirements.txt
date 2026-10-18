@@ -1,0 +1,12 @@
+torch>=2.2
+torchvision>=0.17
+timm>=0.9
+segmentation-models-pytorch>=0.4   # Segformer/mit_b0 needs >= 0.4
+numpy
+scipy
+scikit-image
+opencv-python-headless
+PyYAML
+onnx
+onnxruntime
+pytest

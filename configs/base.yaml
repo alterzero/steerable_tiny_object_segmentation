@@ -1,0 +1,40 @@
+# Shared recipe. Every model in every experiment uses this unless a matrix overrides it.
+exp: default
+seed: 0
+out_dir: runs
+data:
+  split_dir: splits/crackseg9k_s0     # fixed split; seeds vary training only
+  train_crop: 384
+  train_scale: [0.75, 1.5]           # random rescale range before cropping
+  eval_pad: 32                        # pad 400 -> 416 for /32 networks, crop back
+  eval_size: null                     # E6: run the net at a smaller size, score at full res
+  workers: 8
+model:
+  name: steercracknet
+  encoder: resnet18
+  pretrained: true
+  out_stride: 2
+  context: true
+  block: g2_ridge
+  block_at: [4, 8]
+  sigmas: [1.0, 2.0]
+  groups: 4
+  orient: double
+  param_source: feat
+  block_k: 7
+loss: {bce: 1.0, dice: 1.0, focal: 0.0, cldice: 0.0}
+pos_weight: null
+train:
+  epochs: 100
+  batch_size: 16
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  warmup_epochs: 3
+  amp: true
+  clip: 5.0
+  val_every: 5
+  select_metric: iou_crack
+eval:
+  thr: 0.5
+  tol: 0          # crack papers often report ODS/OIS with tol=2; run evaluate.py --tol 2 for that table
+  tta: false

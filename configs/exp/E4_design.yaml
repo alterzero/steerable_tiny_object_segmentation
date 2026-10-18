@@ -1,0 +1,14 @@
+# E4 design choices inside the steerable block. Reference = base config (ref).
+exp: E4_design
+base: configs/base.yaml
+seeds: [0, 1, 2]
+runs:
+  - {name: ref,            set: []}
+  - {name: orient_direct,  set: [model.orient=direct]}           # regress theta: wraps at pi
+  - {name: sigma_1,        set: ["model.sigmas=[1.0]"]}
+  - {name: sigma_2,        set: ["model.sigmas=[2.0]"]}
+  - {name: sigma_1_2_4,    set: ["model.sigmas=[1.0, 2.0, 4.0]"]}
+  - {name: groups_1,       set: [model.groups=1]}
+  - {name: groups_16,      set: [model.groups=16]}
+  - {name: src_image,      set: [model.param_source=image]}      # orientation from the image only (LUT-able)
+  - {name: src_both,       set: [model.param_source=both]}

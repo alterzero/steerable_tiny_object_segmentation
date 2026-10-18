@@ -1,0 +1,18 @@
+# E1 main comparison: ours vs real-time and crack-specific methods, same split + recipe.
+exp: E1_main
+base: configs/base.yaml
+seeds: [0, 1, 2]
+runs:
+  - {name: ours_r18,        set: []}
+  - {name: ours_mbv3,       set: [model.encoder=mobilenetv3_large_100]}
+  - {name: unet_r18,        set: [model.name=smp:Unet:resnet18]}
+  - {name: linknet_r18,     set: [model.name=smp:Linknet:resnet18]}
+  - {name: deeplabv3p_mbv2, set: [model.name=smp:DeepLabV3Plus:mobilenet_v2]}
+  - {name: segformer_b0,    set: [model.name=smp:Segformer:mit_b0]}
+  - {name: bisenetv2,       set: [model.name=bisenetv2]}
+  - {name: unetpp_r34,      set: [model.name=smp:UnetPlusPlus:resnet34]}   # accuracy reference, not real-time
+  # Trained in their official repos on splits/crackseg9k_s0, scored with tools/evaluate.py --pred-dir:
+  - {name: pidnet_s,        train: false}
+  - {name: ddrnet23_slim,   train: false}
+  - {name: deepcrack,       train: false}
+  - {name: dscnet,          train: false}

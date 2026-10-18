@@ -1,0 +1,13 @@
+# E3 where to put the block (decoder stride). Pick the cheapest placement that keeps the gain.
+exp: E3_placement
+base: configs/base.yaml
+seeds: [0, 1, 2]
+runs:
+  - {name: at_none,     set: ["model.block_at=[]"]}
+  - {name: at_2,        set: ["model.block_at=[2]"]}
+  - {name: at_4,        set: ["model.block_at=[4]"]}
+  - {name: at_8,        set: ["model.block_at=[8]"]}
+  - {name: at_16,       set: ["model.block_at=[16]"]}
+  - {name: at_4_8,      set: ["model.block_at=[4, 8]"]}
+  - {name: at_2_4_8,    set: ["model.block_at=[2, 4, 8]"]}
+  - {name: at_2_4_8_16, set: ["model.block_at=[2, 4, 8, 16]"]}

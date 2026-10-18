@@ -1,0 +1,13 @@
+# E10 deployment: the models whose speed goes in the paper. Used by tools/benchmark.py only.
+exp: E10_deploy
+base: configs/base.yaml
+runs:
+  - {name: ours_r18,        set: []}
+  - {name: ours_mbv3,       set: [model.encoder=mobilenetv3_large_100]}
+  - {name: ours_r18_noblock, set: [model.block=none]}
+  - {name: unet_r18,        set: [model.name=smp:Unet:resnet18]}
+  - {name: linknet_r18,     set: [model.name=smp:Linknet:resnet18]}
+  - {name: deeplabv3p_mbv2, set: [model.name=smp:DeepLabV3Plus:mobilenet_v2]}
+  - {name: segformer_b0,    set: [model.name=smp:Segformer:mit_b0]}
+  - {name: bisenetv2,       set: [model.name=bisenetv2]}
+  - {name: unetpp_r34,      set: [model.name=smp:UnetPlusPlus:resnet34]}

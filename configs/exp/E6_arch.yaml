@@ -1,0 +1,13 @@
+# E6 speed/accuracy trade-off: encoder, output stride, context module, inference resolution.
+exp: E6_arch
+base: configs/base.yaml
+seeds: [0, 1, 2]
+runs:
+  - {name: r18_os2,        set: []}
+  - {name: r18_os4,        set: [model.out_stride=4]}           # compare with E0 resolution ceiling
+  - {name: r18_noctx,      set: [model.context=false]}
+  - {name: r34,            set: [model.encoder=resnet34]}
+  - {name: mbv3,           set: [model.encoder=mobilenetv3_large_100]}
+  - {name: effb0,          set: [model.encoder=efficientnet_b0]}
+  - {name: r18_eval320,    set: [data.eval_size=320, "data.train_scale=[0.6, 1.2]"]}   # train at the matching scale
+  - {name: r18_eval256,    set: [data.eval_size=256, "data.train_scale=[0.5, 1.0]", data.train_crop=256]}

@@ -1,0 +1,17 @@
+# E2 core claim: which feature-level kernel helps cracks? Only model.block changes.
+exp: E2_kernel
+base: configs/base.yaml
+seeds: [0, 1, 2]
+runs:
+  - {name: none,           set: [model.block=none]}            # plain decoder
+  - {name: conv,           set: [model.block=conv]}            # same place, extra capacity, no adaptivity
+  - {name: strip,          set: [model.block=strip]}           # fixed elongated kernels (h + v)
+  - {name: g2_bank,        set: [model.block=g2_bank]}         # fixed oriented bank, max over angle
+  - {name: log,            set: [model.block=log]}             # ours without steering (isotropic)
+  - {name: iso_gauss,      set: [model.block=iso_gauss]}       # per-pixel isotropic smoothing
+  - {name: aniso_gauss,    set: [model.block=aniso_gauss]}     # LeRF-style steered Gaussian
+  - {name: dyn_free,       set: [model.block=dyn_free]}        # unconstrained per-pixel kernel
+  - {name: dcn,            set: [model.block=dcn]}             # deformable conv v2
+  - {name: dsconv,         set: [model.block=dsconv]}          # dynamic snake conv
+  - {name: g2_ridge,       set: [model.block=g2_ridge]}        # OURS
+  - {name: g2_ridge_aniso, set: ["model.block=g2_ridge+aniso"]} # ours + along-crack smoothing

@@ -1,0 +1,12 @@
+# E5 losses, crossed with the block so a gain from the loss is not credited to the block.
+exp: E5_loss
+base: configs/base.yaml
+seeds: [0, 1, 2]
+runs:
+  - {name: ours_bce_dice,        set: []}
+  - {name: ours_bce,             set: [loss.dice=0]}
+  - {name: ours_focal_dice,      set: [loss.bce=0, loss.focal=1]}
+  - {name: ours_bce_dice_cldice, set: [loss.cldice=0.5]}
+  - {name: ours_wbce_dice,       set: [pos_weight=10]}
+  - {name: none_bce_dice,        set: [model.block=none]}
+  - {name: none_bce_dice_cldice, set: [model.block=none, loss.cldice=0.5]}
