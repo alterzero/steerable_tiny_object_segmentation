@@ -175,22 +175,52 @@ trtexec --onnx=results/onnx/ours_r18.onnx --fp16 --saveEngine=ours_r18.engine   
 
 ## 4. What I already measured (CPU only, no training, not paper numbers)
 
-ONNX Runtime on a 4-core CPU, batch 1, 416×416, ResNet18 encoder, random weights:
+ONNX Runtime on a 4-core CPU, batch 1, 416×416, ResNet18 encoder, random weights. The PyTorch CPU
+timings in this container varied by up to 50% between runs, so only the ONNX column is shown.
 
-| Block | ONNX CPU ms | PyTorch CPU ms | GMACs |
+| Block | ONNX CPU ms | GMACs | Train memory, batch 16, fp32 (CPU estimate) |
 |---|---|---|---|
-| none | 35.7 | 60.4 | 7.06 |
-| **g2_ridge (separable)** | **44.7** | 88.3 | 7.37 |
-| dyn_free | 108.4 | 167.4 | 7.32 |
-| dsconv | 145.1 | 119.5 | 7.37 |
-| aniso_gauss (LeRF-style) | 157.8 | 206.7 | 7.15 |
-| dcn | export fails | 220.8 | 7.36 |
+| none | 34–36 | 7.06 | 3.0 GB |
+| **g2_ridge (ours, separable)** | **45–50** | 7.37 | 4.1 GB |
+| dyn_free (shift-sum) | 85 | 7.32 | 3.5 GB |
+| aniso_gauss, LeRF-style (shift-sum) | 130 | 7.15 | 4.1 GB |
+| dsconv | 145–154 | 7.37 | 4.5 GB |
+| dcn | export fails | 7.36 | 3.4 GB |
 
-Two early lessons: (1) GMACs are almost identical across rows while latency differs 4×, so
-report latency; (2) the first, dense 13×13 version of our block cost +74% PyTorch CPU latency
-(129 vs 75 ms in the same run) and could not be exported to ONNX. The separable version costs
-+46% in PyTorch and +25% in ONNX Runtime, and exports. Measure all of this again on the GPU and
-Jetson; CPU timings with 30 iterations are noisy.
+Lessons so far:
+1. GMACs are almost identical across rows while latency differs ~4×. Report latency.
+2. The first, dense 13×13 version of our block was +74% PyTorch latency and could not export to
+   ONNX. The separable version exports and costs about +30–40% over no block in ONNX Runtime.
+3. The per-pixel-kernel baselines first used `F.unfold`, which copies the features 49 times:
+   9.5–9.9 GB of training memory at batch 16, and slower. A shifted-sum implementation gives the
+   same output (tested) with 3.5–4.1 GB and is faster. Keep the efficient version: a reviewer will
+   rightly reject a comparison against a needlessly slow baseline.
+4. Our lead over `dyn_free` is ~1.7× in ONNX latency, not the 3× the first, unfair version showed.
+
+Measure all of this again on the GPU and the embedded device.
+
+## 4b. Running on an 8 GB GPU
+
+CPU estimates of training memory at batch 16, crop 384, fp32. AMP on a GPU needs roughly half the
+activation memory, plus ~1 GB for the CUDA context and fragmentation.
+
+- **Fit at batch 16 with AMP (estimate):** all our variants, every E2 block, U-Net/LinkNet-R18,
+  SegFormer-B0, BiSeNetV2, DeepLabV3+, ResNet34, MobileNetV3, EfficientNet-B0.
+- **Likely too big:** U-Net++-R34 (10 GB fp32) and `g2_ridge+aniso` at stride 2.
+- **Fix without changing the experiment:** `train.accum_steps=2` keeps the optimiser batch at 16
+  using micro-batches of 8. BatchNorm then sees 8 images; report which models used it.
+  `model.checkpoint_blocks=true` recomputes the blocks in backward. Results are identical, except
+  that BatchNorm running statistics inside the blocks get updated twice per step.
+- **Measure, don't trust my estimate:** on your GPU, before the first real run:
+  ```
+  python tools/probe_memory.py configs/exp/E1_main.yaml configs/exp/E2_kernel.yaml configs/exp/E3_placement.yaml
+  ```
+  It prints the real peak for micro-batch 16/8/4 and the setting to use for each model.
+
+**Time is the real limit, not memory.** An 8 GB card (RTX 3060 Ti / 3070 / 4060 class) is
+roughly half the speed of an RTX 3090 for this work, so expect ~3–5 hours per 100-epoch run (an
+estimate; the `time` field in the first run's `log.jsonl` × 100 gives the real number). That is
+2–3 days for Tier 1 and 2–3 weeks for Tier 2 of continuous running.
 
 ## 5. Compute budget and priority
 

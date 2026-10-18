@@ -236,8 +236,15 @@ class DynamicKernel(nn.Module):
     def forward(self, x, guide=None):
         b, c, h, w = x.shape
         wgt = self.kernel(self.head(x, guide))                                   # (B,G,k2,H,W)
-        cols = F.unfold(x, self.k, padding=self.k // 2).view(b, self.g, c // self.g, self.k ** 2, h, w)
-        return (cols * wgt[:, :, None]).sum(3).reshape(b, c, h, w)
+        # Sum of k^2 shifted copies instead of F.unfold: same result, but never materialises the
+        # (B, C, k^2, H, W) tensor (49x the features for k = 7), which dominated training memory.
+        r = self.k // 2
+        xp = F.pad(x, (r, r, r, r)).view(b, self.g, c // self.g, h + 2 * r, w + 2 * r)
+        out = x.new_zeros(b, self.g, c // self.g, h, w)
+        for i in range(self.k * self.k):
+            dy, dx = divmod(i, self.k)
+            out = out + xp[..., dy:dy + h, dx:dx + w] * wgt[:, :, i:i + 1]
+        return out.reshape(b, c, h, w)
 
 
 # --------------------------------------------------------------------------- deformable family

@@ -20,7 +20,8 @@ src/crackseg/
   metrics.py       IoU, F1, ODS/OIS, clDice, width-stratified recall
   engine.py        train / evaluate loops
 tools/             prepare_data, train, evaluate, run_matrix, aggregate, benchmark,
-                   data_audit (E0), robustness (E7), make_loso_matrix (E8), orientation_eval (E9)
+                   data_audit (E0), robustness (E7), make_loso_matrix (E8), orientation_eval (E9),
+                   probe_memory (GPU memory per model -> batch / accumulation advice)
 configs/base.yaml  the shared recipe; configs/exp/*.yaml = one matrix per experiment
 tests/             unit tests (steering math, metrics, every model in every matrix) + a pipeline smoke test
 ```
@@ -42,6 +43,8 @@ python tools/run_matrix.py configs/exp/E2_kernel.yaml --seeds 0
 python tools/benchmark.py --matrix configs/exp/E2_kernel.yaml --fp16 --onnx --out results/speed_E2.csv
 python tools/aggregate.py runs/E2_kernel --ref g2_ridge --speed results/speed_E2.csv
 ```
+Small GPU (8 GB)? Run `python tools/probe_memory.py configs/exp/E1_main.yaml` first; see EXPERIMENTS.md §4b.
+
 One run by hand: `python tools/train.py --config configs/base.yaml --set model.block=g2_ridge seed=0 exp=dev name=try_s0`.
 `--print` on `run_matrix.py` writes one command per line, for a cluster queue.
 

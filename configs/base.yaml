@@ -22,11 +22,13 @@ model:
   orient: double
   param_source: feat
   block_k: 7
+  checkpoint_blocks: false        # true = recompute blocks in backward (saves memory, same result)
 loss: {bce: 1.0, dice: 1.0, focal: 0.0, cldice: 0.0}
 pos_weight: null
 train:
   epochs: 100
-  batch_size: 16
+  batch_size: 16                  # effective batch
+  accum_steps: 1                  # 2 -> micro-batches of 8, for 8 GB GPUs
   lr: 1.0e-3
   weight_decay: 1.0e-4
   warmup_epochs: 3

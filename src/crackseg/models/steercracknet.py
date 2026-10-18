@@ -5,6 +5,7 @@ import timm
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 
 from .blocks import make_block
 
@@ -47,8 +48,9 @@ class SteerCrackNet(nn.Module):
 
     def __init__(self, encoder="resnet18", pretrained=True, out_stride=2, context=True,
                  block="g2_ridge", block_at=(4, 8), sigmas=(1.0, 2.0), groups=4,
-                 orient="double", param_source="feat", block_k=7):
+                 orient="double", param_source="feat", block_k=7, checkpoint_blocks=False):
         super().__init__()
+        self.checkpoint_blocks = checkpoint_blocks
         self.encoder = timm.create_model(encoder, features_only=True, pretrained=pretrained)
         reds = self.encoder.feature_info.reduction()
         chs = self.encoder.feature_info.channels()
@@ -82,7 +84,12 @@ class SteerCrackNet(nn.Module):
             y = F.interpolate(self.reduce[str(r)](y), size=lat.shape[-2:], mode="bilinear", align_corners=False)
             y = self.refine[str(r)](y + self.lateral[str(r)](lat))
             if str(r) in self.blocks:
-                y = self.blocks[str(r)](y, x)
+                blk = self.blocks[str(r)]
+                if self.checkpoint_blocks and self.training:
+                    # recompute the block in backward instead of storing its intermediates
+                    y = checkpoint(blk, y, x, use_reentrant=False)
+                else:
+                    y = blk(y, x)
         return F.interpolate(self.head(y), size=size, mode="bilinear", align_corners=False)
 
     def thetas(self):

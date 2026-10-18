@@ -102,14 +102,21 @@ def train(cfg: dict) -> Path:
     split = Path(dcfg["split_dir"])
     train_items, val_items = read_split(split / "train.txt"), read_split(split / "val.txt")
 
-    loader = DataLoader(CrackDataset(train_items, TrainAug(dcfg["train_crop"], tuple(dcfg.get("train_scale", (0.75, 1.5))))), batch_size=tcfg["batch_size"],
+    # batch_size is the effective batch; with accum_steps > 1 it is split into micro-batches
+    # so a small GPU trains with the same optimiser batch (BatchNorm still sees the micro-batch).
+    accum = tcfg.get("accum_steps", 1)
+    if tcfg["batch_size"] % accum:
+        raise ValueError("train.batch_size must be divisible by train.accum_steps")
+    aug = TrainAug(dcfg["train_crop"], tuple(dcfg.get("train_scale", (0.75, 1.5))))
+    loader = DataLoader(CrackDataset(train_items, aug), batch_size=tcfg["batch_size"] // accum,
                         shuffle=True, num_workers=dcfg.get("workers", 4), drop_last=True,
                         pin_memory=device.type == "cuda", persistent_workers=dcfg.get("workers", 4) > 0)
     model = build_model(cfg["model"]).to(device)
     loss_fn = CompositeLoss(cfg["loss"], cfg.get("pos_weight"))
     opt = torch.optim.AdamW(model.parameters(), lr=tcfg["lr"], weight_decay=tcfg["weight_decay"])
-    total = tcfg["epochs"] * len(loader)
-    warm = tcfg.get("warmup_epochs", 0) * len(loader)
+    steps_per_epoch = len(loader) // accum
+    total = tcfg["epochs"] * steps_per_epoch
+    warm = tcfg.get("warmup_epochs", 0) * steps_per_epoch
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: (s + 1) / max(warm, 1) if s < warm else 0.5 * (1 + math.cos(math.pi * (s - warm) / max(total - warm, 1))))
     use_amp = tcfg.get("amp", True) and device.type == "cuda"
@@ -121,20 +128,26 @@ def train(cfg: dict) -> Path:
     for epoch in range(1, tcfg["epochs"] + 1):
         model.train()
         t0, run_loss = time.time(), 0.0
-        for x, y, _ in loader:
+        opt.zero_grad(set_to_none=True)
+        for i, (x, y, _) in enumerate(loader):
+            if i >= steps_per_epoch * accum:
+                break
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
             with torch.autocast(device.type, enabled=use_amp):
                 logits = model(x)
             loss, _ = loss_fn(logits.float(), y)
-            opt.zero_grad(set_to_none=True)
-            scaler.scale(loss).backward()
-            scaler.unscale_(opt)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), tcfg.get("clip", 5.0))
-            scaler.step(opt)
-            scaler.update()
-            sched.step()
+            scaler.scale(loss / accum).backward()
             run_loss += loss.item()
-        row = {"epoch": epoch, "loss": run_loss / len(loader), "time": time.time() - t0}
+            if (i + 1) % accum == 0:
+                scaler.unscale_(opt)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), tcfg.get("clip", 5.0))
+                scaler.step(opt)
+                scaler.update()
+                sched.step()
+                opt.zero_grad(set_to_none=True)
+        row = {"epoch": epoch, "loss": run_loss / (steps_per_epoch * accum), "time": time.time() - t0}
+        if device.type == "cuda":
+            row["max_mem_gb"] = torch.cuda.max_memory_allocated() / 1e9
         if epoch % tcfg.get("val_every", 5) == 0 or epoch == tcfg["epochs"]:
             val, _, _ = evaluate(model, val_items, cfg, device)
             row.update({f"val_{k}": v for k, v in val.items() if k in ("iou_crack", "miou", "f1", "cldice")})

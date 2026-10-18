@@ -23,7 +23,7 @@ def build_model(mcfg: dict):
             block=mcfg.get("block", "g2_ridge"), block_at=tuple(mcfg.get("block_at", (4, 8))),
             sigmas=tuple(mcfg.get("sigmas", (1.0, 2.0))), groups=mcfg.get("groups", 4),
             orient=mcfg.get("orient", "double"), param_source=mcfg.get("param_source", "feat"),
-            block_k=mcfg.get("block_k", 7))
+            block_k=mcfg.get("block_k", 7), checkpoint_blocks=mcfg.get("checkpoint_blocks", False))
     if name == "bisenetv2":
         return BiSeNetV2()
     if name.startswith("smp:"):

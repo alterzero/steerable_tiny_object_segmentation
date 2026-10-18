@@ -66,3 +66,16 @@ def test_separable_matches_dense_kernels():
 
 def test_basis_is_zero_mean():
     assert gaussian_2nd_derivatives(1.5, 11).sum((1, 2)).abs().max() < 1e-6
+
+
+@pytest.mark.parametrize("kind", ["aniso", "iso", "free"])
+def test_shift_loop_matches_unfold(kind):
+    """The memory-light shifted-sum implementation equals the textbook unfold version."""
+    from crackseg.models.blocks import DynamicKernel
+    torch.manual_seed(0)
+    m = DynamicKernel(16, kind, 7, 4).eval()
+    x = torch.randn(2, 16, 20, 24)
+    wgt = m.kernel(m.head(x))
+    cols = F.unfold(x, 7, padding=3).view(2, 4, 4, 49, 20, 24)
+    ref = (cols * wgt[:, :, None]).sum(3).reshape(2, 16, 20, 24)
+    assert torch.allclose(m(x), ref, atol=1e-5)
