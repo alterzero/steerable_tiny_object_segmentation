@@ -95,7 +95,7 @@ def main():
             pvals = holm(pvals)
         speed_cols = ["params_M", "gmacs", "ms_fp32", "fps_fp32", "ms_fp16", "fps_fp16"] if speed else []
         speed_cols = [c for c in speed_cols if any(c in r for r in speed.values())]
-        head = ["config", "seeds", *a.metrics, *speed_cols] + (["ref − config (per-img IoU)", "p (Holm)"] if pvals else [])
+        head = ["config", "seeds", *a.metrics, *speed_cols] + (["ref - config (per-img IoU)", "p (Holm)"] if pvals else [])
         lines.append("| " + " | ".join(head) + " |")
         lines.append("|---" * len(head) + "|")
         for name, dirs in runs.items():
@@ -106,9 +106,9 @@ def main():
                 cells.append(f"{np.nanmean(v):.2f} ± {np.nanstd(v, ddof=1):.2f}" if len(v) > 1 else f"{v[0]:.2f}")
             for c in speed_cols:
                 v = speed.get(name, {}).get(c, "")
-                cells.append(f"{float(v):.2f}" if v not in ("", None) else "–")
+                cells.append(f"{float(v):.2f}" if v not in ("", None) else "-")
             if pvals:
-                cells += ["ref", "–"] if name == a.ref else [f"{100 * deltas[name]:+.2f}", f"{pvals[name]:.3g}"]
+                cells += ["ref", "-"] if name == a.ref else [f"{100 * deltas[name]:+.2f}", f"{pvals[name]:.3g}"]
             lines.append("| " + " | ".join(cells) + " |")
     text = "\n".join(lines)
     print(text)

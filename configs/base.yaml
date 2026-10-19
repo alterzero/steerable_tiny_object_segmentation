@@ -3,7 +3,7 @@ exp: default
 seed: 0
 out_dir: runs
 data:
-  split_dir: splits/crackseg9k_s0     # fixed split; seeds vary training only
+  split_dir: splits/crackseg9k_s0     # generated from dataset/ via: python tools/prepare_data.py --dataset-dir dataset --out splits
   train_crop: 384
   train_scale: [0.75, 1.5]           # random rescale range before cropping
   eval_pad: 32                        # pad 400 -> 416 for /32 networks, crop back

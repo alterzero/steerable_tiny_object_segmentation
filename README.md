@@ -31,9 +31,12 @@ tests/             unit tests (steering math, metrics, every model in every matr
 pip install -r requirements.txt
 pytest -q                                   # ~30 s on CPU, uses synthetic cracks
 
-# 1. data: download CrackSeg9k V4 from Harvard Dataverse (doi:10.7910/DVN/EGIEBY), then
-python tools/prepare_data.py --images data/crackseg9k/<image folder> --masks data/crackseg9k/<mask folder> \
-    --out splits --loso                     # check the printed per-source counts!
+# 1. data: place CrackSeg9k in dataset/ (Images/, Final_Masks/, train.txt, test.txt), then
+python tools/prepare_data.py --dataset-dir dataset --out splits   # uses existing train/test split, carves 5% val
+
+# alternatively, from raw image/mask folders with a random stratified split:
+# python tools/prepare_data.py --images data/crackseg9k/<image folder> --masks data/crackseg9k/<mask folder> \
+#     --out splits --loso
 
 # 2. E0, before any training
 python tools/data_audit.py --split splits/crackseg9k_s0/train.txt --out results/E0
@@ -49,5 +52,6 @@ One run by hand: `python tools/train.py --config configs/base.yaml --set model.b
 `--print` on `run_matrix.py` writes one command per line, for a cluster queue.
 
 ## Status
-The code is tested on synthetic cracks only (CPU). No CrackSeg9k numbers exist yet. The CPU
-speed numbers in EXPERIMENTS.md §4 are from random weights and only show relative cost.
+CrackSeg9k dataset is included in `dataset/` (9,159 images: 7,332 train / 1,827 test). Split
+files are generated into `splits/crackseg9k_s0/` with a 5% validation hold-out. The CPU speed
+numbers in EXPERIMENTS.md §4 are from random weights and only show relative cost.
