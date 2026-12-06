@@ -49,7 +49,7 @@ class SteerCrackNet(nn.Module):
     def __init__(self, encoder="resnet18", pretrained=True, out_stride=2, context=True,
                  block="g2_ridge", block_at=(4, 8), sigmas=(1.0, 2.0), groups=4,
                  orient="double", param_source="feat", block_k=7, checkpoint_blocks=False,
-                 init_gamma=0.0, post_relu=True):
+                 init_gamma=0.0, post_relu=True, dec_mult: float = 1.0):
         super().__init__()
         self.checkpoint_blocks = checkpoint_blocks
         enc_aliases = {"mobilenet_v3_large": "mobilenetv3_large_100"}
@@ -58,15 +58,23 @@ class SteerCrackNet(nn.Module):
         reds = self.encoder.feature_info.reduction()
         chs = self.encoder.feature_info.channels()
         self.reds = reds
+
+        def _dec_ch(r: int) -> int:
+            base = self.DEC_CH[r]
+            if dec_mult == 1.0:
+                return base
+            align = max(8, groups)
+            return max(align, int(round(base * dec_mult / align)) * align)
+
         top = reds[-1]
-        c_top = self.DEC_CH[top]
+        c_top = _dec_ch(top)
         self.top = LitePPM(chs[-1], c_top) if context else conv_bn_relu(chs[-1], c_top, 1)
 
         self.levels = [r for r in reversed(reds[:-1]) if r >= out_stride]
         self.lateral, self.reduce, self.refine, self.blocks = (nn.ModuleDict() for _ in range(4))
         prev = c_top
         for r in self.levels:
-            c = self.DEC_CH[r]
+            c = _dec_ch(r)
             ch_in = chs[reds.index(r)]
             self.lateral[str(r)] = conv_bn_relu(ch_in, c, 1)
             self.reduce[str(r)] = conv_bn_relu(prev, c, 1)

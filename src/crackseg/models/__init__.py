@@ -26,7 +26,8 @@ def build_model(mcfg: dict):
             orient=mcfg.get("orient", "double"), param_source=mcfg.get("param_source", "feat"),
             block_k=mcfg.get("block_k", 7), checkpoint_blocks=mcfg.get("checkpoint_blocks", False),
             init_gamma=float(mcfg.get("init_gamma", 0.0)),
-            post_relu=bool(mcfg.get("post_relu", True)))
+            post_relu=bool(mcfg.get("post_relu", True)),
+            dec_mult=float(mcfg.get("dec_mult", 1.0)))
     if name == "bisenetv2":
         return BiSeNetV2()
     if name == "hrsegnet" or name.startswith("hrsegnet_b"):
