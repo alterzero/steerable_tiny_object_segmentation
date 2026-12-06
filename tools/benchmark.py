@@ -1,6 +1,10 @@
-"""Speed and size of every model in an experiment matrix (E1, E6, E10). Weights are random; speed doesn't need training.
+"""Speed and size of every model in an experiment matrix (E1, E6, E10, E13) or a single config.
 
-    python tools/benchmark.py --matrix configs/exp/E1_main.yaml --size 400 --fp16 --onnx --out results/speed_E1.csv
+    # Benchmark a full experiment matrix:
+    python tools/benchmark.py --matrix configs/exp/E13_gkernels.yaml --fp16 --onnx --out results/speed_E13.csv
+
+    # Benchmark a single model override directly:
+    python tools/benchmark.py --config configs/base.yaml --set model.block=g2_g4 --fp16 --onnx
 
 Reports parameters, GMACs (FlopCounterMode FLOPs / 2), and batch-1 latency as the median of
 `--iters` timed runs after warm-up. Elementwise work inside dynamic-kernel ops is not counted in
@@ -69,7 +73,10 @@ def onnx_latency(model, x, path: Path, iters):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--matrix", required=True)
+    ap.add_argument("--matrix", help="experiment matrix YAML (e.g. configs/exp/E10_deploy.yaml)")
+    ap.add_argument("--config", help="single base config YAML (e.g. configs/base.yaml)")
+    ap.add_argument("--set", nargs="*", default=[], help="dotted overrides when using --config")
+    ap.add_argument("--only", nargs="*", help="run-name prefixes to include when using --matrix")
     ap.add_argument("--size", type=int, default=416, help="square input; pad 400 -> 416 for /32 models")
     ap.add_argument("--iters", type=int, default=300)
     ap.add_argument("--warmup", type=int, default=50)
@@ -80,11 +87,22 @@ def main():
     ap.add_argument("--out", default="results/speed.csv")
     a = ap.parse_args()
 
-    m = yaml.safe_load(Path(a.matrix).read_text())
+    if not a.matrix and not a.config:
+        ap.error("provide either --matrix <matrix.yaml> or --config <base.yaml> [--set ...]")
+
+    if a.matrix:
+        m = yaml.safe_load(Path(a.matrix).read_text())
+        base_cfg = m["base"]
+        run_list = [r for r in m["runs"] if not a.only or any(r["name"].startswith(o) for o in a.only)]
+    else:
+        base_cfg = a.config
+        tag = "_".join(s.split("=")[-1] for s in a.set) if a.set else "default"
+        run_list = [{"name": tag, "set": a.set}]
+
     dev = torch.device(a.device)
     rows = []
-    for run in m["runs"]:
-        cfg = load_config(m["base"], run.get("set", []))
+    for run in run_list:
+        cfg = load_config(base_cfg, run.get("set", []))
         apply_override(cfg, "model.pretrained=false")
         model = build_model(cfg["model"]).to(dev).eval()
         x = torch.randn(1, 3, a.size, a.size, device=dev)

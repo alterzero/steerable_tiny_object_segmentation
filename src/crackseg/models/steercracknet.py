@@ -48,9 +48,12 @@ class SteerCrackNet(nn.Module):
 
     def __init__(self, encoder="resnet18", pretrained=True, out_stride=2, context=True,
                  block="g2_ridge", block_at=(4, 8), sigmas=(1.0, 2.0), groups=4,
-                 orient="double", param_source="feat", block_k=7, checkpoint_blocks=False):
+                 orient="double", param_source="feat", block_k=7, checkpoint_blocks=False,
+                 init_gamma=0.0, post_relu=True):
         super().__init__()
         self.checkpoint_blocks = checkpoint_blocks
+        enc_aliases = {"mobilenet_v3_large": "mobilenetv3_large_100"}
+        encoder = enc_aliases.get(encoder, encoder)
         self.encoder = timm.create_model(encoder, features_only=True, pretrained=pretrained)
         reds = self.encoder.feature_info.reduction()
         chs = self.encoder.feature_info.channels()
@@ -68,7 +71,9 @@ class SteerCrackNet(nn.Module):
             self.lateral[str(r)] = conv_bn_relu(ch_in, c, 1)
             self.reduce[str(r)] = conv_bn_relu(prev, c, 1)
             self.refine[str(r)] = dw_sep(c)
-            blk = make_block(block, c, sigmas, groups, orient, param_source, block_k) if r in block_at else None
+            blk = (make_block(block, c, sigmas, groups, orient, param_source, block_k,
+                              init_gamma=init_gamma, post_relu=post_relu)
+                   if r in block_at else None)
             if blk is not None:
                 self.blocks[str(r)] = blk
             prev = c
@@ -99,4 +104,13 @@ class SteerCrackNet(nn.Module):
             op = blk.op.a if hasattr(blk.op, "a") else blk.op
             if getattr(op, "last_theta", None) is not None:
                 out[int(r)] = op.last_theta
+        return out
+
+    def c2s2(self):
+        """Differentiable (cos 2*theta, sin 2*theta) per decoder stride, for structure-tensor supervision."""
+        out = {}
+        for r, blk in self.blocks.items():
+            op = blk.op.a if hasattr(blk.op, "a") else blk.op
+            if getattr(op, "last_c2s2", None) is not None:
+                out[int(r)] = op.last_c2s2
         return out

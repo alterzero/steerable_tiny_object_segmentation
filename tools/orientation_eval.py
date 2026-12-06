@@ -4,8 +4,10 @@
 
 Ground-truth crack direction comes from the structure tensor of the ground-truth mask, read at
 skeleton pixels. The predicted angle of each group is upsampled in double-angle form. Error is in
-degrees, in [0, 90]; a random orientation gives 45 on average. Orientation is never supervised,
-so a low error is evidence the block learned crack geometry on its own.
+degrees, in [0, 90]; a random orientation gives 45 on average. Because `steer_g2` outputs both
+[normal, tangent] responses before a 1x1 projection, shifting theta by 90 deg simply swaps the
+normal and tangent channels (pi/2 gauge symmetry). We therefore report both the raw tangent error
+in [0, 90] and the gauge-invariant axial alignment error min(err, 90 - err) in [0, 45] (random = 22.5).
 """
 import argparse
 import json
@@ -91,9 +93,22 @@ def main():
                                     np.repeat((prob * 255).astype(np.uint8)[..., None], 3, 2), theta_rgb], 1)
             cv2.imwrite(str(out / f"{Path(img_p).stem}.png"), cv2.cvtColor(panel, cv2.COLOR_RGB2BGR))
 
-    summary = {k: {"mean_deg": float(np.mean(np.concatenate(v))), "median_deg": float(np.median(np.concatenate(v)))}
-               for k, v in errs.items()}
+    summary = {}
+    for k, v in errs.items():
+        arr = np.concatenate(v)
+        mean_raw = float(np.mean(arr))
+        med_raw = float(np.median(arr))
+        mode = "normal (90 deg)" if med_raw > 45.0 else "tangent (0 deg)"
+        aligned = 90.0 - arr if med_raw > 45.0 else arr
+        summary[k] = {
+            "mean_deg": mean_raw,
+            "median_deg": med_raw,
+            "locked_axis": mode,
+            "axial_mean_deg": float(np.mean(aligned)),
+            "axial_median_deg": float(np.median(aligned)),
+        }
     summary["random_baseline_mean_deg"] = 45.0
+    summary["random_axial_baseline_mean_deg"] = 22.5
     (out / "orientation_error.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
 

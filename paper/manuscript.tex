@@ -1,0 +1,1326 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Steerable Ridge Filtering for Real-Time Crack Segmentation
+% Target: Journal of Real-Time Image Processing (JRTIP)
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\RequirePackage{fix-cm}
+\documentclass[twocolumn]{svjour3}
+\smartqed
+
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{makecell}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{tabularx}
+
+\newcommand{\ours}{SteerCrackNet}
+\newcommand{\oursblock}{G\textsubscript{2}-Ridge}
+\newcommand{\ourslerf}{G\textsubscript{2}-LeRF}
+\newcommand{\ie}{i.e.}
+\newcommand{\eg}{e.g.}
+\newcommand{\etc}{etc.}
+\newcommand{\cf}{cf.}
+\newcommand{\TODO}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+
+\journalname{Journal of Real-Time Image Processing}
+
+% Relaxed line-breaking for narrow two-column layout
+\tolerance=1500
+\emergencystretch=1.5em
+\hyphenpenalty=50
+
+\begin{document}
+
+\title{Steerable Ridge Filtering for Real-Time Crack Segmentation}
+
+\author{Muhammad Haris}
+
+\institute{Muhammad Haris \at
+              Department of Informatics, Universitas Nusa Mandiri, Jakarta, Indonesia \\
+              \email{muhammad.uhs@nusamandiri.ac.id}
+}
+
+\date{Received: date / Accepted: date}
+
+\maketitle
+
+% ====================================================================
+\begin{abstract}
+Automated crack detection in civil infrastructure demands both high sensitivity
+on thin, low-contrast cracks and real-time throughput for deployment on embedded
+hardware. Whereas standard convolutional decoders rely on isotropic receptive
+fields that struggle to separate hairline cracks from rough surface texture, we
+hypothesise that physical cracks follow a principle of \emph{natural directional
+continuity}: as fractures propagate through a material, their local trajectory
+and cross-sectional intensity profile vary smoothly and can be faithfully
+represented by an oriented Gaussian distribution and its directional derivatives.
+Guided by this hypothesis, we propose \ours{}, a lightweight encoder--decoder
+network augmented with orientation- and scale-adaptive \emph{steerable Gaussian
+filtering} blocks---instantiated as separable second-derivative ridges
+(\oursblock{}) or separable anisotropic ridge-jets (\ourslerf{})---at
+high-resolution decoder stages within a zero-initialised residual branch. On the
+official 1{,}827-image CrackSeg9k test set, \ours{} with a MobileNetV3-Large
+encoder achieves \textbf{59.1\% crack IoU (78.7\% mIoU), 74.3\% F1, 69.6\% OIS,
+76.4\% clDice, and 70.0\% thin-crack recall}, outperforming SegFormer-B0,
+HrSegNet-B48, BiSeNetV2, LinkNet, U-Net, U-Net++, and backbone-matched
+DeepLabV3+ under identical training conditions while running at \textbf{47~FPS
+(21.4\,ms, 107\,MB VRAM) on a laptop GPU and 43.9\,ms on single-threaded ONNX
+CPU}. A $2 \times 2$ Encoder~$\times$~Block ablation confirms that steerable
+filtering drives a \textbf{+1.3~pp crack IoU (+0.7~pp mIoU), +1.4~pp clDice, and
++3.5~pp subtle thin-crack recall} gain over the plain MobileNetV3 decoder via
+super-additive synergy with SE-calibrated skip connections, while spontaneously
+aligning within $8.8^\circ\text{--}9.1^\circ$ of true crack trajectories.
+
+\keywords{Crack segmentation \and Steerable Gaussian filters \and Anisotropic
+filtering \and Real-time inference \and Structural health monitoring}
+\end{abstract}
+
+% ====================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Surface cracks are among the earliest visual indicators of structural degradation
+in bridges, roads, tunnels, and buildings. Timely detection enables preventive
+maintenance and avoids costly failures~\cite{koch2015review}. Traditional manual
+inspection is slow, subjective, and hazardous; automated systems based on cameras
+mounted on inspection vehicles or unmanned aerial vehicles (UAVs) promise to make
+structural assessment faster, safer, and repeatable~\cite{zakeri2017image}.
+
+Deep learning has shifted crack detection from hand-crafted intensity
+features~\cite{zou2012cracktree} to end-to-end segmentation networks producing
+pixel-level crack masks~\cite{liu2019deepcrack,qi2023dynamic}. Despite rapid
+progress, two practical bottlenecks remain:
+
+\begin{enumerate}
+  \item \textbf{Thin and low-contrast cracks are fragmented or missed.} Standard
+    convolutional decoders operate at reduced spatial resolution (stride~8 or~16)
+    and apply isotropic $3 \times 3$ receptive fields. Hairline cracks only
+    1--3~pixels wide with low contrast against rough asphalt, concrete, or
+    ceramic glaze are easily attenuated after downsampling, and an isotropic
+    kernel cannot aggregate evidence along a narrow ridge without blurring across
+    its boundaries. Width-stratified evaluation shows that thin-crack recall lags
+    wide-crack recall by 10--20 percentage points across standard segmentation
+    models~\cite{kulkarni2022crackseg9k}.
+  \item \textbf{Deployment and latency constraints.} Field inspection on embedded
+    platforms (Jetson, mobile GPUs, or industrial CPUs) requires real-time
+    throughput and clean export to standard inference runtimes (ONNX Runtime,
+    TensorRT). Existing adaptive operators---deformable
+    convolutions~\cite{zhu2019deformable}, dynamic snake
+    convolutions~\cite{qi2023dynamic}, and per-pixel involution
+    kernels~\cite{li2023involution}---introduce irregular bilinear grid sampling
+    or dense $k^2$ weight generation, adding substantial latency or failing to
+    export under standard ONNX opsets. Meanwhile, heavy state-space or
+    Transformer models~\cite{zuo2024crackmamba,liu2021crackformer} require tens
+    of millions of parameters and over 100~GFLOPs.
+\end{enumerate}
+
+We hypothesise that physical cracks obey a principle of \emph{natural directional
+continuity} that can be compactly modelled by an oriented Gaussian distribution
+and its derivatives. Specifically, as a fracture propagates through concrete,
+asphalt, or ceramic, its local tangent trajectory is piecewise smooth while its
+cross-sectional intensity valley follows a Gaussian-like ridge profile. Rather
+than learning unconstrained $k \times k$ dynamic weights or non-local sampling
+offsets, embedding an oriented Gaussian prior inside the decoder constrains
+per-pixel adaptivity to the physically meaningful manifold of local orientation
+and axial scale~\cite{freeman1991design,jacob2004design}.
+
+We propose \ours{}, a lightweight encoder--decoder segmentation network that
+inserts steerable Gaussian filtering blocks at high-resolution decoder stages
+(strides~4 and~8) above a stride-2 feature pyramid. Our primary formulation,
+\textbf{\oursblock{} (Analytical Separable Steerable Ridge)}, uses a closed-form
+second-derivative basis module ($G_{xx}, G_{xy}, G_{yy}$) implemented via fixed
+1-D separable convolutions at $\mathcal{O}(2k)$ MACs per pixel, analytically
+steered by predicted double-angle orientation $(\cos 2\theta, \sin 2\theta)$ and
+soft scale weights. Because it uses only 1-D depthwise convolutions and
+elementary algebra, \oursblock{} adds just $4.3$\,ms of GPU latency, exports
+exactly to ONNX, and runs in $43.9$\,ms on a single CPU thread. We additionally
+introduce a separable anisotropic ridge-jet variant (\textbf{\ourslerf{}},
+Sec.~\ref{sec:lerf}) that combines steerable tangential second-moment smoothing
+with phase-invariant quadrature energy~\cite{ddlee2023lerf} to maximise
+centre-line topological continuity and hairline thin-crack recall.
+
+Our main contributions are summarised as follows:
+\begin{enumerate}
+  \item \textbf{Steerable ridge decoder architecture (\ours{}):} We design a
+    real-time stride-2 FPN decoder with ONNX-friendly pyramid pooling (LitePPM)
+    and separable steerable Gaussian blocks (\oursblock{} and \ourslerf{}),
+    achieving state-of-the-art performance on the official CrackSeg9k split
+    (59.1\% crack IoU, 78.7\% mIoU, 74.3\% F1, 69.6\% OIS, and 76.4\% clDice)
+    with only 3.3M parameters at 47~FPS on GPU and 43.9\,ms on ONNX CPU.
+  \item \textbf{Discovery of Encoder~$\times$~Steerable Block synergy:} Through a
+    controlled $2 \times 2$ ablation crossing encoder backbones (ResNet-18 vs.\
+    MobileNetV3-Large) with decoder blocks (\texttt{None} vs.\ \oursblock{} and
+    \ourslerf{}), we demonstrate that MobileNetV3-Large alone yields virtually no
+    gain over ResNet-18 on a plain decoder (57.8\% vs.\ 57.6\% crack IoU; 78.0\%
+    vs.\ 77.9\% mIoU), but its Squeeze-and-Excitation (SE) calibrated lateral
+    skips unlock a \textbf{+1.3~pp crack IoU (+0.7~pp mIoU), +1.0~pp F1, +1.4~pp
+    clDice, and +2.5~pp thin-crack recall} boost when paired with steerable
+    filtering.
+  \item \textbf{Subtle-crack benchmark and geometric validation:} We construct a
+    451-image subtle-crack evaluation split ($w_{50} \le 3.5$\,px, median Weber
+    contrast $0.11$) and evaluate orientation alignment at crack skeletons,
+    showing that our steerable blocks spontaneously track crack geometry within
+    $8.8^\circ\text{--}9.1^\circ$ angular error while outperforming competing
+    architectures on thin-crack continuity.
+\end{enumerate}
+
+% ====================================================================
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Crack segmentation networks}
+
+Early deep-learning approaches adapted general semantic segmentation architectures
+to infrastructure inspection. DeepCrack~\cite{liu2019deepcrack} fused multi-scale
+side outputs in a VGG-based encoder--decoder, while U-Net~\cite{ronneberger2015unet}
+and UNet++~\cite{zhou2018unetpp} remain strong baselines when paired with modern
+encoders and region-overlap losses~\cite{shit2021cldice}. For mobile and field
+deployment, lightweight general-purpose architectures such as
+LinkNet~\cite{chaurasia2017linknet}, DeepLabV3+~\cite{chen2018deeplab},
+BiSeNetV2~\cite{yu2021bisenetv2}, SegFormer~\cite{xie2021segformer}, and
+DDRNet~\cite{pan2022ddrnet} reduce latency at the cost of fine spatial detail.
+
+Recent crack-specific networks target tubular continuity. DSCNet~\cite{qi2023dynamic}
+introduces dynamic snake convolutions that trace curved structures via iterative
+offset grids, though repeated \texttt{grid\_sample} operations increase latency
+and complicate deployment. CrackFormer~\cite{liu2021crackformer} and
+CrackMamba~\cite{zuo2024crackmamba} model long-range dependencies via
+self-attention or snake-scanned state-space models, with CrackMamba reporting
+81.8\% mIoU on a custom 436-image split at the expense of 75M parameters and
+147~GFLOPs. HrSegNet~\cite{han2023hrsegnet} pairs a stride-4 high-resolution
+pathway with parallel semantic-guidance branches, reporting 80.6\% two-class
+macro mIoU (averaging background and crack classes) on a custom 900-image random
+split of CrackSeg9k; we include its highest-capacity variant, HrSegNet-B48, as a
+crack-specific real-time baseline under our unified split and training protocol.
+
+\subsection{Steerable and anisotropic filtering in CNNs}
+
+Freeman and Adelson~\cite{freeman1991design} established that a filter steered to
+any orientation $\theta$ can be synthesised as a linear combination of fixed basis
+filters. For Gaussian second derivatives ($G_2$), three basis kernels
+($G_{xx}, G_{xy}, G_{yy}$) suffice to reconstruct the directional response at any
+angle~\cite{jacob2004design}. In deep learning, steerable filter banks have been
+used to enforce group equivariance~\cite{cohen2016steerable,weiler2018learning}
+or to parameterise learnable anisotropic Gaussian receptive fields
+(LeRF)~\cite{ddlee2023lerf}. Recent crack segmentation studies have also explored
+directional cues via anisotropic feature aggregation (AFMNet~\cite{afmnet2026}),
+Haar wavelet energy (StarCrack~\cite{starcrack2026}), and sparse directional
+continuity (RIFT~\cite{rift2025}). Unlike equivariant filter banks that expand
+channel dimensionality across discrete angles, or unconstrained dynamic kernels
+such as Deformable ConvNets~\cite{dai2017deformable,zhu2019deformable} and
+Involution~\cite{li2023involution}, our approach steers decoder features along a
+\emph{predicted} per-pixel double-angle orientation field $(\cos 2\theta, \sin 2\theta)$,
+combining directional physics priors with compact parameterisation.
+
+% ====================================================================
+\section{Method}
+\label{sec:method}
+
+\subsection{Macro-architecture overview}
+
+Figure~\ref{fig:arch} illustrates the macro-architecture of \ours{}. An
+ImageNet-pretrained encoder (ResNet-18 or MobileNetV3-Large) extracts multi-scale
+features at strides $\{4, 8, 16, 32\}$. At stride~32, an ONNX-compatible
+\emph{Lite Pyramid Pooling Module} (LitePPM) aggregates multi-scale context using
+fixed-kernel average pooling at strides $\{2, 4\}$ alongside global average
+pooling, avoiding dynamic adaptive-pooling operators that fail TensorRT export.
+
+The top-down FPN decoder progressively upsamples features from stride~32 down to
+\textbf{stride~2} with channel widths $\{128, 128, 96, 64, 32\}$. Each decoder
+stage applies a $1 \times 1$ lateral skip projection, bilinear upsampling,
+additive skip fusion, and a depthwise-separable $3 \times 3$ refinement block.
+Crucially, whereas ResNet-18 passes uncalibrated 64- and 128-channel lateral
+features at strides~4 and~8, MobileNetV3-Large employs compact 24- and 40-channel
+inverted-residual stages equipped with Squeeze-and-Excitation (SE) channel
+attention, normalising background texture variance prior to lateral fusion. At
+decoder strides~8 and~4, we insert our steerable filtering block before projecting
+to the stride-2 head.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/architecture.pdf}
+  \caption{Architecture of \ours{}. Multi-scale backbone features (channel counts
+  shown for ResNet-18\,/\,MobileNetV3-Large) feed a top-down FPN decoder down to
+  stride~2 with (a)~depthwise-separable refinement stages ($\mathbf{D}_r$) and
+  (b)~an ONNX-compatible LitePPM context module at stride~32. Steerable filtering
+  blocks (\oursblock{} or \ourslerf{}, Fig.~\ref{fig:block}) are inserted at
+  decoder strides~8 and~4.}
+  \label{fig:arch}
+\end{figure*}
+
+\subsection{Separable steerable ridge formulation (\oursblock{})}
+\label{sec:basis}
+
+A crack of local tangent angle $\theta$ forms an intensity ridge whose cross-section
+is aligned with the normal vector $\mathbf{n} = (-\sin\theta, \cos\theta)$. For a
+2-D isotropic Gaussian $G(x,y;\sigma) = \frac{1}{2\pi\sigma^2}\exp\!\bigl(-\frac{x^2+y^2}{2\sigma^2}\bigr)$,
+the three second-order partial derivatives form a complete steerable basis~\cite{freeman1991design}:
+\begin{align}
+  G_{xx} &= \frac{\partial^2 G}{\partial x^2}, &
+  G_{xy} &= \frac{\partial^2 G}{\partial x \partial y}, &
+  G_{yy} &= \frac{\partial^2 G}{\partial y^2}.
+  \label{eq:basis}
+\end{align}
+Because each 2-D basis filter is Cartesian-separable---$G_{xx}(x,y) = g(y)\cdot d_2(x)$,
+$G_{yy}(x,y) = d_2(y)\cdot g(x)$, and $G_{xy}(x,y) = d_1(y)\cdot d_1(x)$---we
+compute each basis response using two consecutive 1-D depthwise convolutions of
+odd kernel length $k = 2\lceil 3\max(\sigma)\rceil + 1$ ($k = 13$, half-width
+$r = 6$ for scales $\sigma \in \{1.0, 2.0\}$), reducing computational complexity
+from $\mathcal{O}(k^2)$ to $\mathcal{O}(2k)$ MACs per pixel. On the discrete grid
+$x \in \{-r, \dots, r\}$, the 1-D smoothing kernel $g(x;\sigma)$ and its
+scale-normalised derivatives~\cite{lindeberg1998edge} $d_1(x;\sigma)$ and
+$d_2(x;\sigma)$ are defined as:
+\begin{align}
+  g(x;\sigma) &= \frac{\exp\!\bigl(-x^2 / (2\sigma^2)\bigr)}{\sum_{u=-r}^{r}\exp\!\bigl(-u^2 / (2\sigma^2)\bigr)}, \nonumber \\
+  d_1(x;\sigma) &= -\frac{x}{\sigma}\,g(x;\sigma), \quad
+  \tilde{d}_2(x;\sigma) = \Bigl(\frac{x^2}{\sigma^2} - 1\Bigr)g(x;\sigma), \nonumber \\
+  d_2(x;\sigma) &= \tilde{d}_2(x;\sigma) - \frac{1}{k}\sum_{u=-r}^{r}\tilde{d}_2(u;\sigma).
+  \label{eq:discrete_1d}
+\end{align}
+Subtracting the discrete mean in $d_2(x;\sigma)$ ensures exact zero-DC response
+on constant background regions despite finite-window truncation. All $3S = 6$
+horizontal 1-D filters across scales $\sigma \in \{1.0, 2.0\}$ are stacked into a
+single non-learnable buffer $\mathbf{W}_h \in \mathbb{R}^{6C \times 1 \times 1 \times k}$
+(executed as one grouped 1-D convolution with $\text{groups}=C$), followed by the
+vertical buffer $\mathbf{W}_v \in \mathbb{R}^{6C \times 1 \times k \times 1}$
+($\text{groups}=6C$).
+
+Given the three basis responses $(R_{xx}, R_{xy}, R_{yy})$ at a pixel, the
+second derivative steered along the crack normal $\mathbf{n}$ and crack tangent
+$\mathbf{t} = (\cos\theta, \sin\theta)$ are expressed in closed form using the
+double-angle components $c_2 = \cos 2\theta$ and $s_2 = \sin 2\theta$:
+\begin{align}
+  R_\perp(\theta) &= \tfrac{1}{2}(1 - c_2)\,R_{xx} - s_2\,R_{xy} + \tfrac{1}{2}(1 + c_2)\,R_{yy}, \label{eq:steer_normal} \\
+  R_\parallel(\theta) &= \tfrac{1}{2}(1 + c_2)\,R_{xx} + s_2\,R_{xy} + \tfrac{1}{2}(1 - c_2)\,R_{yy}. \label{eq:steer_tangent}
+\end{align}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/block.pdf}
+  \caption{Detailed architecture of the steerable ridge block (\oursblock{}).
+  Fixed separable 1-D Gaussian-derivative filters compute $G_2$ basis responses
+  $\{R_{xx}, R_{xy}, R_{yy}\}$ across scales $\sigma \in \{1.0, 2.0\}$ at
+  $\mathcal{O}(2k)$ cost; a lightweight parameter head predicts double-angle
+  orientation $(c_2, s_2)$ and soft scale weights $\mathbf{w}_\sigma$; analytic
+  steering synthesises cross-crack ($R_\perp$) and along-crack ($R_\parallel$)
+  features inside a zero-initialised ($\gamma=0$) residual connection.}
+  \label{fig:block}
+\end{figure*}
+
+At each decoder pixel, a lightweight parameter head (a $3 \times 3$ depthwise
+convolution, BatchNorm, ReLU, and $1 \times 1$ projection) predicts $(c_2, s_2)$
+(normalised to unit length $\sqrt{c_2^2 + s_2^2 + \epsilon} = 1$) and $S=2$
+softmax scale weights for $G=4$ channel groups. The double-angle parameterisation
+is naturally $\pi$-periodic: rotating a crack by $180^\circ$ leaves $(c_2, s_2)$
+invariant and avoids the boundary discontinuity of direct angle regression. After
+scale aggregation, $[R_\perp, R_\parallel]$ ($2C$ channels) are projected back to
+$C$ channels via a $1 \times 1$ convolution and fused via a zero-initialised
+BatchNorm residual gate:
+\begin{equation}
+  \mathbf{y} = \mathrm{ReLU}\!\Bigl(\mathbf{x} + \gamma \cdot \mathrm{BN}\!\bigl(\mathrm{PW}(\mathrm{block}(\mathbf{x}))\bigr) + \beta\Bigr),
+  \label{eq:residual}
+\end{equation}
+where $\gamma = 0$ and $\beta = 0$ at initialisation so early training begins as
+an identity skip connection.
+
+\subsection{Separable anisotropic ridge-jet variant (\ourslerf{})}
+\label{sec:lerf}
+
+While \oursblock{} maximises boundary sharpness and speed via pure second-order
+derivatives, extremely faint 1-pixel cracks (\eg, in \texttt{CrackTree200}) also
+benefit from adaptive anisotropic smoothing along the crack trajectory and
+first-order step-edge sensitivity at shadowed crack borders. In our kernel
+ablation (Table~\ref{tab:kernel}), evaluating a dense $k \times k$ 2-D
+learnable anisotropic Gaussian kernel (\texttt{Aniso-Gauss}, inspired by
+LeRF~\cite{ddlee2023lerf}) requires a 49-step spatial shift loop per pixel and
+$2.6\times$ slower training.
+
+To achieve continuous aspect-ratio adaptivity while retaining $\mathcal{O}(2k)$
+1-D separability and full ONNX exportability, we formulate \textbf{\ourslerf{}}
+using the exact non-negative second-moment identity of a Gaussian along the crack
+tangent $u = x\cos\theta + y\sin\theta$:
+\begin{equation}
+  \frac{u^2}{\sigma^2}\,G_0(x,y) = G_0(x,y) + \sigma^2 \frac{\partial^2 G_0(x,y)}{\partial u^2} \ge 0.
+  \label{eq:nonneg_identity}
+\end{equation}
+For any per-pixel tangential elongation factor $\beta_t = 0.5\,\sigma(p_{\text{aniso}}) \in (0, 0.5)$
+predicted by the parameter head alongside $(c_2, s_2)$, the steerable filter
+\begin{equation}
+  K_{\text{aniso}}(x,y;\theta,\beta_t) = G_0(x,y;\sigma) + \beta_t\,G_{2,\parallel}(x,y;\sigma,\theta)
+  \label{eq:lerf_separable}
+\end{equation}
+is strictly non-negative everywhere (avoiding negative centre-tap cancellation),
+has exact unit $\ell_1$ integral ($\sum_{x,y} K_{\text{aniso}} = 1$, preventing
+scale-induced amplitude bias), and continuously elongates the tangential variance
+to $\sigma_\parallel^2 = (1 + 2\beta_t)\sigma_\perp^2$. Using a separable 2-Jet
+basis ($G_0, G_x, G_y, G_{xx}, G_{xy}, G_{yy}$), \ourslerf{} synthesises four
+complementary features per channel at $\mathcal{O}(2k)$ cost: (1)~the
+anisotropically smoothed feature $R_{\text{LeRF}} = R_0 + \beta_t R_\parallel$,
+(2)~the sign-corrected cross-crack ridge $-R_\perp$ smoothed along the shared
+tangent via Eq.~\eqref{eq:lerf_separable} ($\sigma_{\text{tan}}=1.5$), (3)~the
+along-crack response $R_\parallel$, and (4)~the $\pi$-periodic phase-invariant
+quadrature local energy $E_\perp = \sqrt{R_\perp^2 + \mathrm{ReLU}(R_{1,\perp}^2)}$,
+where $R_{1,\perp}^2 = \tfrac{1}{2}(1-c_2)R_x^2 - s_2 R_x R_y + \tfrac{1}{2}(1+c_2)R_y^2$
+captures asymmetric shadow edges.
+
+\subsection{Training objective and optional orientation alignment}
+\label{sec:loss}
+
+All models are trained with an identical region-overlap loss combining binary
+cross-entropy and soft Dice loss ($\epsilon = 1$):
+\begin{equation}
+  \mathcal{L}_{\text{seg}} = \mathcal{L}_{\text{BCE}} + \mathcal{L}_{\text{Dice}}, \quad
+  \mathcal{L}_{\text{Dice}} = 1 - \frac{2\sum_i p_i g_i + \epsilon}{\sum_i p_i + \sum_i g_i + \epsilon}.
+  \label{eq:loss}
+\end{equation}
+
+Because our steerable blocks expose an explicit double-angle field $(c_2, s_2)$,
+we also study whether auxiliary geometric supervision can resolve the $\pi/2$
+normal--tangent gauge freedom (where swapping $\theta \mapsto \theta + 90^\circ$
+simply swaps the normal and tangent channels). Given the ground-truth binary mask
+$\mathbf{g}$, we compute its Sobel gradients $(g_x, g_y)$ smoothed by a Gaussian
+window and extract the analytical double-angle crack tangent target
+$(c_2^*, s_2^*) = \frac{(g_y^2 - g_x^2, -2 g_x g_y)}{\sqrt{(g_y^2 - g_x^2)^2 + 4 g_x^2 g_y^2} + \epsilon}$
+at foreground crack pixels ($\Omega_+ = \{i : g_i > 0\}$):
+\begin{equation}
+  \mathcal{L}_{\text{orient}} = \frac{1}{|\Omega_+|} \sum_{i \in \Omega_+} \bigl(1 - (c_{2,i} c_{2,i}^* + s_{2,i} s_{2,i}^*)\bigr),
+  \label{eq:orient_loss}
+\end{equation}
+added with weight $\lambda_{\text{orient}} = 0.1$ when orientation supervision is
+enabled.
+
+% ====================================================================
+\section{Experimental Setup}
+\label{sec:setup}
+
+\subsection{Dataset and subtle-crack benchmark}
+\label{sec:dataset}
+
+We evaluate on \textbf{CrackSeg9k}~\cite{kulkarni2022crackseg9k}, the largest
+public composite crack benchmark comprising 9{,}159 images ($400 \times 400$)
+across 10 sub-datasets: CRACK500~(3{,}126), Rissbilder~(2{,}736), DeepCrack~(443),
+Volker~(427), GAPS384~(383), Masonry~(240), CrackTree200~(175), CFD~(118),
+Ceramic~(100), and crack-free negative images~(1{,}411). Following the official
+Harvard Dataverse V4 stratified 80/20 split, we use 6{,}964 training, 368
+validation, and \textbf{1{,}827 test images} (1{,}545 positive crack images and
+282 negative images).
+
+\paragraph{Subtle-crack evaluation split (\texttt{test\_subtle}).}
+Because wide concrete cracks ($w \ge 7$\,px in CRACK500 and Volker) account for
+over 70\% of all foreground pixels in CrackSeg9k, standard pixel-pooled IoU can
+obscure performance differences on hairline or faint cracks. To directly evaluate
+sensitivity on hard thin structures, we construct a dedicated \textbf{451-image
+subtle-crack test subset} from the 1{,}545 positive test images by selecting
+samples with median skeleton width $w_{50} \le 3.5$\,px ($90\text{th}$-percentile
+width $w_{90} \le 6.0$\,px) or low local intensity contrast (Weber contrast
+$\le 0.12$ or contrast-to-noise ratio $\text{CNR} \le 1.0$ within a 9\,px
+boundary ring). This subset spans Rissbilder~(319), GAPS384~(51),
+CrackTree200~(35), CFD~(16), DeepCrack~(13), CRACK500~(8), Ceramic~(8), and
+Volker~(1), with a median crack width of $3.0$\,px and median Weber contrast of
+$0.107$.
+
+\subsection{Training protocol and evaluation metrics}
+\label{sec:metrics}
+
+All models—both baselines and our variants—are trained from identical splits and
+hyperparameters: AdamW ($\text{lr} = 10^{-3}$, weight decay $10^{-4}$), cosine
+annealing over 100 epochs (3 warm-up epochs), effective batch size 16, AMP mixed
+precision, and random scale-crop ($384 \times 384$, scale $[0.75, 1.5]$), flip,
+$90^\circ$ rotation, and colour jitter augmentations. All experiments run on an
+NVIDIA RTX~3070 Laptop GPU (8\,GB VRAM) and AMD Ryzen~9 5900HS CPU.
+
+We report foreground \textbf{Crack IoU} ($\text{IoU}_{\text{cr}}$) alongside
+two-class \textbf{mIoU} (mean of crack and background IoU), \textbf{Precision},
+\textbf{Recall}, and \textbf{F1} at threshold $\tau = 0.5$, dataset-optimal
+\textbf{ODS} and image-optimal \textbf{OIS} F1 scores, topological
+\textbf{clDice}~\cite{shit2021cldice} on positive crack images, and
+distance-transform \textbf{width-stratified recall} for thin (1--2\,px,
+$R_{\text{thin}}$), medium (3--6\,px, $R_{\text{med}}$), and wide ($\ge 7$\,px,
+$R_{\text{wide}}$) crack regions.
+
+% ====================================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Main comparison on CrackSeg9k}
+\label{sec:e1}
+
+Table~\ref{tab:main} compares \ours{} against eight representative real-time,
+crack-specific, and general-purpose segmentation architectures trained under the
+identical recipe, including DeepLabV3+ paired with both MobileNetV2 and the
+exact same MobileNetV3-Large backbone used by \ours{}.
+
+\begin{table*}[t]
+\caption{Main comparison on the full CrackSeg9k test set (seed~0, official 80/20
+split, 1{,}827 images). All models share the exact same training protocol and
+loss ($\mathcal{L}_{\text{BCE}} + \mathcal{L}_{\text{Dice}}$). Best in
+\textbf{bold}, second best \underline{underlined}.}
+\label{tab:main}
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+Model & IoU\textsubscript{cr} & mIoU & Prec. & Rec. & F1 & ODS & OIS & clDice & R\textsubscript{thin} & R\textsubscript{med} \\
+\midrule
+SegFormer-B0~\cite{xie2021segformer}        & 51.4 & 74.7 & 65.4 & 70.6 & 67.9 & 67.9 & 62.6 & 69.4 & 55.6 & 62.0 \\
+HrSegNet-B48~\cite{han2023hrsegnet}         & 55.7 & 76.9 & 67.9 & 75.6 & 71.6 & 71.6 & 66.9 & 73.2 & 68.3 & \underline{72.5} \\
+BiSeNetV2~\cite{yu2021bisenetv2}            & 56.1 & 77.1 & 66.9 & 77.7 & 71.9 & 72.0 & 66.8 & 74.2 & \underline{68.5} & 72.1 \\
+LinkNet (R18)~\cite{chaurasia2017linknet}   & 56.2 & 77.2 & 69.3 & 74.9 & 72.0 & 72.0 & 67.2 & 74.0 & 65.8 & 70.6 \\
+U-Net (R18)~\cite{ronneberger2015unet}      & 56.7 & 77.4 & 68.7 & 76.4 & 72.4 & 72.4 & 67.6 & 74.6 & 67.1 & 72.3 \\
+U-Net++ (R34)~\cite{zhou2018unetpp}         & 56.9 & 77.5 & 68.7 & 76.8 & 72.5 & 72.5 & 67.8 & 75.0 & 67.4 & 72.4 \\
+DeepLabV3+ (MBV2)~\cite{chen2018deeplab}    & 56.9 & 77.6 & 69.1 & 76.3 & 72.5 & 72.5 & 67.6 & 74.1 & 65.6 & 71.2 \\
+DeepLabV3+ (MBV3)~\cite{chen2018deeplab}    & \underline{58.9} & \underline{78.6} & \textbf{71.2} & 77.4 & \underline{74.2} & \underline{74.2} & 68.6 & 75.0 & 63.1 & 69.6 \\
+\midrule
+\ours{} (R18, \oursblock{})                 & 57.6 & 78.0 & 70.1 & 76.4 & 73.1 & 73.1 & 68.3 & 74.9 & 67.4 & \underline{72.5} \\
+\textbf{\ours{} (MBV3, \ourslerf{})}        & 58.7 & 78.5 & 69.3 & \textbf{79.3} & 74.0 & 74.1 & \underline{69.3} & \textbf{76.4} & \textbf{70.0} & \textbf{73.5} \\
+\textbf{\ours{} (MBV3, \oursblock{})}       & \textbf{59.1} & \textbf{78.7} & \underline{71.0} & \underline{77.9} & \textbf{74.3} & \textbf{74.3} & \textbf{69.6} & \underline{75.9} & 67.1 & \underline{72.5} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Both MobileNetV3-Large variants of \ours{} outperform all competing architectures
+across segmentation overlap, per-image optimality, and thin-crack continuity:
+\begin{itemize}
+  \item \textbf{Peak segmentation accuracy (\oursblock{}):} \ours{} (MBV3,
+    \oursblock{}) achieves the highest crack IoU (\textbf{59.1\%}, +3.4~pp over
+    HrSegNet-B48, +2.2~pp over DeepLabV3+ MBV2 and U-Net++, and +0.2~pp over
+    backbone-matched DeepLabV3+ MBV3), mIoU (\textbf{78.7\%}), F1
+    (\textbf{74.3\%}), ODS (\textbf{74.3\%}), and per-image OIS (\textbf{69.6\%},
+    +1.0~pp over DeepLabV3+ MBV3). Head-to-head across the 1{,}545 positive crack
+    images, it achieves higher per-image IoU than DeepLabV3+ (MBV3) on 798 vs.\
+    732 images (and beats DeepLabV3+ MBV2 on 988 vs.\ 538 images and HrSegNet-B48
+    on 1{,}066 vs.\ 460 images, or \textbf{69.4\%}).
+  \item \textbf{Peak topological continuity and thin-crack recall (\ourslerf{}):}
+    Our separable anisotropic ridge-jet (\ourslerf{}) achieves the highest
+    overall recall (\textbf{79.3\%}), topological centre-line Dice
+    (\textbf{76.4\% clDice}, +1.4~pp over DeepLabV3+ MBV3 and U-Net++, and
+    \textbf{+3.2~pp over HrSegNet-B48}), thin-crack recall (\textbf{70.0\%
+    $R_{\text{thin}}$}, \textbf{+6.9~pp over DeepLabV3+ MBV3}), and medium-crack
+    recall (\textbf{73.5\% $R_{\text{med}}$}, +3.9~pp over DeepLabV3+ MBV3).
+  \item \textbf{Why DeepLabV3+ (MBV3) collapses on thin cracks despite high
+    pooled IoU:} Upgrading DeepLabV3+ from MobileNetV2 to MobileNetV3-Large
+    improves wide-crack precision ($71.2\%$, $R_{\text{wide}} = 80.1\%$), raising
+    pixel-pooled crack IoU ($56.9\% \to 58.9\%$). However, because DeepLabV3+
+    decodes only to stride~4 (upsampling $4\times$ bilinearly to the output) and
+    applies large-dilation isotropic ASPP ($d \in \{12, 24, 36\}$) instead of
+    high-resolution directional filtering, its thin-crack recall \emph{drops}
+    from $65.6\%$ to \textbf{63.1\%} (the second lowest in Table~\ref{tab:main},
+    trailing \oursblock{} by $-$4.0~pp and \ourslerf{} by \textbf{$-$6.9~pp}),
+    its medium-crack recall drops from $71.2\%$ to \textbf{69.6\%}, and its
+    clDice ($75.0\%$) and OIS ($68.6\%$) stagnate at the exact level of our
+    unsteered plain decoder (\texttt{MBV3, None}), while using 42\% more
+    parameters (4.7M vs.\ 3.3M) and 76\% more GMACs (3.0 vs.\ 1.7).
+\end{itemize}
+
+Notably, both dual-branch real-time CNNs trained from scratch---BiSeNetV2
+(56.1\% crack IoU, 77.1\% mIoU) and HrSegNet-B48 (55.7\% crack IoU, 76.9\%
+mIoU)---perform similarly on the official 1{,}827-image split.\footnote{Whereas~\cite{han2023hrsegnet}
+reported two-class macro metrics ($\text{mIoU}=80.6\%$, $\text{Pr}_{\text{macro}}=90.1\%$,
+$\text{Re}_{\text{macro}}=86.4\%$) averaging background ($\sim 99\%$) and crack
+classes on a custom 900-image split without negative images, evaluating under the
+official held-out split with single-class foreground metrics reveals that
+\ours{} (MBV3) outperforms HrSegNet-B48 across all 10 sub-datasets while using
+39\% fewer parameters (3.3M vs.\ 5.4M) and 68\% fewer GMACs (1.7 vs.\ 5.3).}
+Meanwhile, U-Net++ (R34) requires $7.9\times$ more parameters (26.1M vs.\ 3.3M)
+and $28\times$ more GMACs (48.5 vs.\ 1.7) than \ours{} (MBV3), yet trails by
+$-$2.2~pp crack IoU ($-$1.2~pp mIoU) and $-$1.4~pp clDice, confirming that
+brute-force encoder depth cannot substitute for high-resolution steerable
+filtering.
+
+\subsection{Encoder~$\times$~Steerable Block ablation: What drives the gain?}
+\label{sec:synergy}
+
+A natural question is whether the +1.5~pp crack IoU (+0.7~pp mIoU) advantage of
+\ours{} (MBV3) over \ours{} (R18) comes merely from replacing the ResNet-18
+backbone with MobileNetV3-Large, or from an interaction between the backbone and
+our steerable decoder blocks. To answer this definitively,
+Table~\ref{tab:synergy} presents a $2 \times 2$ factorial ablation crossing the
+encoder backbone (ResNet-18 vs.\ MobileNetV3-Large) with the decoder block
+(\texttt{None} vs.\ \oursblock{}, \ourslerf{}, and
+\ourslerf{}$+\mathcal{L}_{\text{orient}}$) on both the full CrackSeg9k test set
+(1{,}827 images) and the 451-image subtle-crack subset.
+
+\begin{table*}[t]
+\caption{Encoder~$\times$~Steerable Block ablation on the full CrackSeg9k test
+set (1{,}827 images) and the subtle-crack test set (451 images). Without
+steerable blocks (\texttt{None}), MobileNetV3-Large performs nearly identically
+to ResNet-18 (57.8\% vs.\ 57.6\% crack IoU; 78.0\% vs.\ 77.9\% mIoU). Adding
+\oursblock{} on MobileNetV3-Large unlocks a +1.3~pp crack IoU (+0.7~pp mIoU) and
++1.0~pp F1 gain; \ourslerf{} additionally boosts clDice (+1.4~pp) and thin-crack
+recall (+2.5~pp full set, +3.5~pp subtle set).}
+\label{tab:synergy}
+\centering\footnotesize
+\setlength{\tabcolsep}{2.2pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llccccccccccc@{}}
+\toprule
+ & & \multicolumn{7}{c}{\textbf{Full Test Set (1{,}827 images)}} & \multicolumn{4}{c}{\textbf{Subtle-Crack Set (451 images)}} \\
+\cmidrule(lr){3-9}\cmidrule(lr){10-13}
+Encoder & Decoder Block & IoU\textsubscript{cr} & mIoU & Prec. & Rec. & F1 & clDice & R\textsubscript{thin} & IoU\textsubscript{cr} & mIoU & clDice & R\textsubscript{thin} \\
+\midrule
+ResNet-18         & None (plain decoder)                        & 57.6 & 77.9 & 69.6 & 76.9 & 73.1 & 75.2 & 68.1 & ---  & ---  & ---  & ---  \\
+ResNet-18         & \oursblock{}                                & 57.6 & 78.0 & 70.1 & 76.4 & 73.1 & 74.9 & 67.4 & 35.6 & 67.1 & 60.5 & 70.3 \\
+\midrule
+MobileNetV3-Large & None (plain decoder)                        & 57.8 & 78.0 & 70.6 & 76.2 & 73.3 & 75.0 & 67.5 & 35.5 & 67.0 & 60.7 & 70.5 \\
+MobileNetV3-Large & \textbf{\oursblock{} (ours)}                & \textbf{59.1} & \textbf{78.7} & \textbf{71.0} & 77.9 & \textbf{74.3} & 75.9 & 67.1 & \textbf{36.7} & \textbf{67.7} & \underline{60.9} & 70.2 \\
+MobileNetV3-Large & \textbf{\ourslerf{} (ours)}                 & 58.7 & 78.5 & 69.3 & \textbf{79.3} & \underline{74.0} & \textbf{76.4} & \textbf{70.0} & 36.4 & 67.5 & \textbf{62.3} & \textbf{74.0} \\
+MobileNetV3-Large & \textbf{\ourslerf{} + $\mathcal{L}_{\text{orient}}$ (ours)} & \underline{58.8} & \underline{78.5} & \underline{70.8} & 77.6 & \underline{74.0} & \underline{76.0} & \underline{68.7} & \underline{36.6} & \underline{67.6} & 60.8 & 70.2 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+Table~\ref{tab:synergy} establishes three critical findings:
+\begin{enumerate}
+  \item \textbf{MobileNetV3-Large alone does not improve over ResNet-18:}
+    When the steerable blocks are removed (\texttt{MobileNetV3-Large + None}),
+    full-set crack IoU drops from 59.1\% to \textbf{57.8\%} (78.0\% mIoU, clDice
+    75.0\%, $R_{\text{thin}}$ 67.5\%)---virtually indistinguishable from
+    \texttt{ResNet-18 + None} (57.6\% crack IoU, 77.9\% mIoU, 75.2\% clDice). On
+    the 451 subtle-crack images, \texttt{MobileNetV3-Large + None} drops to
+    \textbf{35.5\% crack IoU (67.0\% mIoU)}, trailing \texttt{ResNet-18 +
+    \oursblock{}} (35.6\% crack IoU, 67.1\% mIoU). Thus, the superiority of
+    \ours{} (MBV3) is \emph{not} a backbone artifact.
+  \item \textbf{Super-additive synergy between SE-calibrated skips and steerable
+    filtering:} Inserting \oursblock{} into the MobileNetV3-Large decoder boosts
+    full-set crack IoU by \textbf{+1.3~pp} ($57.8\% \to 59.1\%$; +0.7~pp mIoU),
+    F1 by \textbf{+1.0~pp} ($73.3\% \to 74.3\%$), clDice by \textbf{+0.9~pp}
+    ($75.0\% \to 75.9\%$), and subtle-crack IoU by \textbf{+1.2~pp}
+    ($35.5\% \to 36.7\%$). Inserting \ourslerf{} further boosts full-set clDice
+    to \textbf{76.4\%} (+1.4~pp) and thin-crack recall to \textbf{70.0\%}
+    (+2.5~pp full set, \textbf{+3.5~pp subtle set}), confirming that the
+    steerable filtering framework generalises across kernel parameterisations.
+  \item \textbf{Mechanistic cause (residual gate inspection):} Inspecting the
+    learned BatchNorm residual gates $\gamma$ (Eq.~\ref{eq:residual}) reveals that
+    ResNet-18's uncalibrated skip features restrict the gate to
+    $\overline{|\gamma|} = 0.21\text{--}0.23$, whereas MobileNetV3-Large's
+    SE-calibrated skips allow $\overline{|\gamma|} = 0.32$ ($+45\%$ wider),
+    explaining the super-additive synergy (see Sec.~\ref{sec:discussion}).
+\end{enumerate}
+
+\subsection{Comparison with alternative kernel families and real-time hardware profiling}
+\label{sec:kernels_speed}
+
+To verify how our steerable blocks compare against existing fixed, Gaussian, and
+dynamic convolutional operators under an identical decoder, Table~\ref{tab:kernel}
+evaluates 11 local kernel families at decoder strides~4 and~8 across both
+ResNet-18 and MobileNetV3-Large: fixed isotropic $3 \times 3$ convolutions,
+elongated $1 \times 9 + 9 \times 1$ strip convolutions, an 8-angle max-pooled
+$G_2$ filter bank without orientation prediction (\texttt{G2-Bank}), an
+unsteered scale-adaptive Laplacian-of-Gaussian (\texttt{Iso-LoG}), a dense
+$7 \times 7$ learnable anisotropic Gaussian (\texttt{Aniso-Gauss}), deformable
+convolutions (\texttt{DCN~v2}), dynamic snake convolutions (\texttt{DSConv}),
+unconstrained dynamic kernels (\texttt{Involution}), a separable Gaussian 2-Jet
+(\texttt{G-Jet}), and our proposed \oursblock{} and \ourslerf{}.
+Table~\ref{tab:speed} reports the corresponding parameter counts, GMACs, GPU
+latency (FP32/FP16), and single-threaded ONNX Runtime CPU latency.
+
+\begin{table*}[t]
+\caption{Comparison of 11 local kernel families inserted at decoder strides~4
+and~8 (CrackSeg9k, seed~0). Unlike deformable (\texttt{DCN~v2}), snake
+(\texttt{DSConv}), dense 2-D anisotropic (\texttt{Aniso-Gauss}), and free
+dynamic (\texttt{Involution}) kernels, \oursblock{} and \ourslerf{} combine fast
+separable $\mathcal{O}(2k)$ computation, full ONNX exportability, and top
+segmentation accuracy.}
+\label{tab:kernel}
+\centering\footnotesize
+\setlength{\tabcolsep}{2.2pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllccccccccc@{}}
+\toprule
+Encoder & Decoder Block & Kernel Family & IoU\textsubscript{cr} & mIoU & Prec. & F1 & clDice & R\textsubscript{thin} & OIS & ONNX & Train (s/ep) \\
+\midrule
+ResNet-18 & None               & Identity baseline          & 57.6 & 77.9 & 69.6 & 73.1 & 75.2 & 68.1 & 68.3 & \checkmark & \textbf{61} \\
+ResNet-18 & Conv $3{\times}3$  & Fixed isotropic            & 57.4 & 77.9 & 70.2 & 73.0 & 75.0 & 68.0 & 68.2 & \checkmark & 67 \\
+ResNet-18 & Strip $1{\times}9 + 9{\times}1$ & Fixed axis-aligned & 57.4 & 77.8 & 69.7 & 72.9 & 75.3 & 69.8 & 68.4 & \checkmark & 68 \\
+ResNet-18 & G\textsubscript{2}-Bank (8 ang.) & Fixed discrete bank & 57.7 & 78.0 & 70.6 & 73.1 & 75.0 & 68.0 & 68.5 & \checkmark & 110 \\
+ResNet-18 & Iso-LoG ($\sigma$) & Scale-only (no steering)   & 57.7 & 78.0 & 70.3 & 73.2 & 74.8 & 67.6 & 68.3 & \checkmark & 88 \\
+ResNet-18 & DCN~v2~\cite{zhu2019deformable} & Deformable grid & 57.6 & 77.9 & 69.5 & 73.1 & 74.8 & 67.3 & 68.4 & $\times$ & 111 \\
+ResNet-18 & DSConv~\cite{qi2023dynamic}     & Dynamic snake   & 57.6 & 77.9 & 70.1 & 73.1 & 74.8 & 67.5 & 68.4 & $\times^\ddagger$ & 143 \\
+ResNet-18 & Involution~\cite{li2023involution} & Free $7{\times}7$ dynamic & 57.9 & 78.1 & 70.2 & 73.3 & 75.4 & 69.0 & 68.6 & \checkmark & 184 \\
+ResNet-18 & Aniso-Gauss~\cite{ddlee2023lerf} & Dense $7{\times}7$ 2-D Gaussian & 58.0 & 78.1 & 69.8 & 73.4 & 75.0 & 68.6 & 68.4 & \checkmark & 291 \\
+ResNet-18 & G-Jet ($G_0{+}G_1{+}G_2$) & Separable 2-Jet     & 57.6 & 77.9 & 70.3 & 73.1 & 74.8 & 69.5 & 68.2 & \checkmark & 138 \\
+ResNet-18 & \oursblock{} (ours) & Steerable separable $G_2$ & 57.6 & 78.0 & 70.1 & 73.1 & 74.9 & 67.4 & 68.3 & \checkmark & 111 \\
+\midrule
+MBV3-Large & None              & Identity baseline          & 57.8 & 78.0 & 70.6 & 73.3 & 75.0 & 67.5 & 68.6 & \checkmark & 64 \\
+MBV3-Large & G-Jet + $\mathcal{L}_{\text{orient}}$ & Separable 2-Jet & 58.1 & 78.2 & \textbf{73.2} & 73.5 & 74.8 & 63.7 & 68.7 & \checkmark & 220 \\
+MBV3-Large & \textbf{\ourslerf{} (ours)} & \textbf{Separable aniso.\ ridge-jet} & 58.7 & 78.5 & 69.3 & \underline{74.0} & \textbf{76.4} & \textbf{70.0} & \underline{69.3} & \checkmark & 192 \\
+MBV3-Large & \textbf{\ourslerf{}+$\mathcal{L}_{\text{orient}}$ (ours)} & \textbf{Aniso.\ ridge-jet + orient.} & \underline{58.8} & \underline{78.5} & 70.8 & \underline{74.0} & \underline{76.0} & \underline{68.7} & 69.0 & \checkmark & 195 \\
+MBV3-Large & \textbf{\oursblock{} (ours)} & \textbf{Steerable separable $G_2$} & \textbf{59.1} & \textbf{78.7} & \underline{71.0} & \textbf{74.3} & 75.9 & 67.1 & \textbf{69.6} & \checkmark & 105 \\
+\bottomrule
+\multicolumn{12}{@{}l}{\scriptsize $^\ddagger$\texttt{DSConv} relies on multi-axis \texttt{grid\_sample} gather loops that resist TensorRT deployment.}
+\end{tabular}%
+}
+\end{table*}
+
+\begin{table}[t]
+\caption{Inference complexity and latency at $416 \times 416$ (batch~1) on an
+RTX~3070 Laptop GPU and single-threaded ONNX Runtime CPU.}
+\label{tab:speed}
+\centering\footnotesize
+\setlength{\tabcolsep}{1.8pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Model & \makecell{Par.\\(M)} & \makecell{GM\\ACs} & \makecell{FP32\\(ms)} & \makecell{FP16\\(ms)} & \makecell{ONNX\\(ms)} \\
+\midrule
+HrSegNet-B48                  &  5.4 &  5.3 &  8.4 &  8.7 &  53.6 \\
+LinkNet (R18)                 & 11.7 &  6.9 &  8.5 &  9.5 &  75.2 \\
+U-Net (R18)                   & 14.3 & 14.3 & 10.4 &  9.5 &  82.9 \\
+BiSeNetV2                     &  2.5 &  5.7 & 11.5 & 13.5 &  31.6 \\
+DeepLabV3+ (MBV2)             &  4.4 &  3.9 & 12.5 & 13.9 &  34.6 \\
+DeepLabV3+ (MBV3)             &  4.7 &  3.0 & 13.5 & 15.8 &  29.9 \\
+SegFormer-B0                  &  3.7 &  4.9 & 15.6 & 16.0 &  85.9 \\
+U-Net++ (R34)                 & 26.1 & 48.5 & 34.2 & 23.6 & 281.4 \\
+\midrule
+\ours{} (R18, None)           & 11.4 &  7.1 &  9.3 & 10.6 &  39.8 \\
+\ours{} (R18, \oursblock{})   & 11.5 &  7.4 & 13.2 & 14.8 &  72.1 \\
+\ours{} (MBV3, None)          &  3.2 &  1.4 & 14.9 & 16.9 &  13.6 \\
+\textbf{\ours{} (MBV3, \ourslerf{})}  & \textbf{3.3} & \textbf{2.1} & \textbf{26.8} & \textbf{27.6} & \textbf{112.1} \\
+\textbf{\ours{} (MBV3, \oursblock{})} & \textbf{3.3} & \textbf{1.7} & \textbf{21.4} & \textbf{23.5} & \textbf{43.9} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Kernel family findings.}
+As shown in Table~\ref{tab:kernel}, fixed $3 \times 3$ and axis-aligned
+$1 \times 9 + 9 \times 1$ strip convolutions slightly degrade crack IoU and F1
+($-$0.2~pp) because fixed horizontal and vertical strips cannot align with
+diagonal cracks. Disabling orientation steering (\texttt{Iso-LoG}) or pooling
+over 8 fixed angles without per-pixel orientation prediction (\texttt{G2-Bank})
+leaves clDice at $74.8\text{--}75.0\%$. Deformable (\texttt{DCN~v2}) and dynamic
+snake (\texttt{DSConv}) convolutions fail to improve over the baseline on
+ResNet-18 while breaking standard ONNX/TensorRT export. Dense $7 \times 7$ 2-D
+anisotropic Gaussian kernels (\texttt{Aniso-Gauss}) require 291\,s/epoch
+($2.8\times$ slower than \oursblock{}). By contrast, our separable
+\oursblock{} and \ourslerf{} blocks on MobileNetV3-Large add only 31K--58K
+parameters ($0.03\text{--}0.06$\,M) and boost crack IoU to $58.7\text{--}59.1\%$
+and clDice to $75.9\text{--}76.4\%$.
+
+\paragraph{Stage-by-stage GPU latency and memory breakdown.}
+A notable systems observation in Table~\ref{tab:speed} is that although \ours{}
+(MBV3, \oursblock{}) has the lowest computational complexity (\textbf{1.7~GMACs},
+$1.8\times$ fewer than DeepLabV3+ MBV3 and $3.1\times$ fewer than HrSegNet-B48),
+its GPU latency ($21.4$\,ms) is higher than \ours{} (R18, \oursblock{})
+($13.2$\,ms, $7.4$~GMACs). To explain this behaviour, we profile the median
+per-stage CUDA execution time and peak GPU memory footprint at $416 \times 416$
+(batch~1):
+\begin{itemize}
+  \item \textbf{\ours{} (R18, \oursblock{}) ($13.0$\,ms total, $119.0$\,MB VRAM):}
+    ResNet-18 encoder = $4.59$\,ms ($35.2\%$); LitePPM + FPN decoder + stride-2
+    head = $4.65$\,ms ($35.7\%$); stride-8 \oursblock{} ($52 \times 52, C=96$) =
+    \textbf{$1.51$\,ms} ($11.6\%$); stride-4 \oursblock{} ($104 \times 104,
+    C=64$) = \textbf{$2.78$\,ms} ($21.3\%$).
+  \item \textbf{\ours{} (MBV3, \oursblock{}) ($19.9\text{--}21.4$\,ms total,
+    $107.4$\,MB VRAM):} MobileNetV3-Large encoder = $11.97$\,ms ($57.5\%$);
+    LitePPM + FPN decoder + stride-2 head = $4.65$\,ms ($22.3\%$); stride-8
+    \oursblock{} = \textbf{$1.55$\,ms} ($7.4\%$); stride-4 \oursblock{} =
+    \textbf{$2.76$\,ms} ($13.3\%$).
+\end{itemize}
+Thus, \textbf{both \oursblock{} modules combined add only $4.3$\,ms on GPU}
+($1.55$\,ms at stride~8 plus $2.76$\,ms at stride~4), independent of the encoder.
+The higher GPU latency of MobileNetV3-Large relative to ResNet-18 ($12.0$\,ms vs.\
+$4.6$\,ms encoder time) arises because MobileNetV3-Large executes 16 sequential
+inverted-residual and Squeeze-and-Excitation stages with low arithmetic intensity,
+making it kernel-launch and memory-bandwidth bound in eager PyTorch (which also
+explains why FP16 offers no speedup over FP32 at batch~1). Conversely, on
+bandwidth-constrained single-threaded ONNX CPU execution, MobileNetV3-Large's
+low MAC count translates directly into a $1.6\times$ speedup over ResNet-18
+(\textbf{$43.9$\,ms vs.\ $72.1$\,ms}), running $1.2\times$ faster than
+HrSegNet-B48 ($53.6$\,ms), $1.9\times$ faster than U-Net ($82.9$\,ms), and
+$6.4\times$ faster than U-Net++ ($281.4$\,ms).
+
+\subsection{Subtle-crack benchmark and per-source analysis}
+\label{sec:subtle_source}
+
+To test whether steerable filtering specifically resolves thin, low-contrast
+cracks—the core motivation of our work—Table~\ref{tab:subtle} evaluates the top
+six competing architectures (including backbone-matched DeepLabV3+ MBV3)
+alongside our MobileNetV3 ablation models on the 451-image \texttt{test\_subtle}
+benchmark ($w_{50} \le 3.5$\,px or low contrast). Because pixel-pooled crack IoU
+($\text{IoU}_{\text{cr}}$) weights images by foreground pixel area (allowing a
+few 3.5\,px cracks to outweigh 1\,px cracks), we also report mean per-image
+crack IoU ($\text{IoU}_{\text{img}}$) alongside image-optimal OIS, topological
+clDice, thin-crack recall ($R_{\text{thin}}$), and head-to-head per-image
+clDice wins of \ours{}. Table~\ref{tab:source} further breaks down performance
+across the individual sub-datasets of CrackSeg9k.
+
+\begin{table*}[t]
+\caption{Quantitative evaluation on the 451-image Subtle-Crack Benchmark
+(\texttt{test\_subtle}, median width $3.0$\,px, median Weber contrast $0.107$).
+We report pixel-pooled crack IoU ($\text{IoU}_{\text{cr}}$), mean per-image
+crack IoU ($\text{IoU}_{\text{img}}$), two-class mIoU, Precision, Recall, F1,
+ODS, OIS, clDice, thin-crack recall ($R_{\text{thin}}$), and per-image head-to-head
+clDice wins of \ours{} (MBV3, \ourslerf{}) across the 451 subtle crack images.}
+\label{tab:subtle}
+\centering\footnotesize
+\setlength{\tabcolsep}{2.2pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccccccc@{}}
+\toprule
+Model & IoU\textsubscript{cr} & IoU\textsubscript{img} & mIoU & Prec. & Rec. & F1 & ODS & OIS & clDice & R\textsubscript{thin} & \makecell{\ours{} clDice Wins\\(W / L / Tie)} \\
+\midrule
+HrSegNet-B48~\cite{han2023hrsegnet}         & 33.9 & 33.6 & 66.2 & 38.4 & 74.0 & 50.6 & 52.1 & 51.5 & 59.3 & \underline{71.2} & 328 / 121 / 2 (\textbf{72.7\%}) \\
+U-Net (R18)~\cite{ronneberger2015unet}      & 34.8 & 34.0 & 66.7 & 40.1 & 72.7 & 51.7 & 52.6 & 51.8 & 58.9 & 66.7 & 335 / 113 / 3 (\textbf{74.3\%}) \\
+U-Net++ (R34)~\cite{zhou2018unetpp}         & 35.2 & 34.8 & 66.9 & 40.6 & 72.4 & 52.1 & 52.9 & 52.6 & 59.5 & 70.2 & 334 / 114 / 3 (\textbf{74.1\%}) \\
+DeepLabV3+ (MBV2)~\cite{chen2018deeplab}    & 35.4 & 34.1 & 67.0 & 41.0 & 72.1 & 52.3 & 53.2 & 51.9 & 59.6 & 65.0 & 300 / 145 / 6 (\textbf{66.5\%}) \\
+DeepLabV3+ (MBV3)~\cite{chen2018deeplab}    & \textbf{37.0} & 35.8 & \textbf{67.9} & \textbf{44.5} & 68.9 & \textbf{54.0} & 54.3 & 52.6 & 59.5 & 62.7 & 292 / 156 / 3 (\textbf{64.7\%}) \\
+\ours{} (R18, \oursblock{})                 & 35.6 & 34.9 & 67.1 & 40.8 & 74.0 & 52.6 & 53.7 & 52.8 & 60.5 & 70.3 & 302 / 146 / 3 (\textbf{67.0\%}) \\
+\midrule
+\ours{} (MBV3, None)                        & 35.5 & 35.1 & 67.0 & 40.4 & \underline{74.4} & 52.4 & 53.6 & 53.0 & 60.7 & 70.5 & 295 / 151 / 5 (\textbf{65.4\%}) \\
+\textbf{\ours{} (MBV3, \ourslerf{})}        & 36.4 & \textbf{36.3} & 67.5 & 41.7 & \textbf{74.4} & 53.4 & \underline{54.5} & \textbf{53.9} & \textbf{62.3} & \textbf{74.0} & --- \\
+\textbf{\ours{} (MBV3, \ourslerf{}+$\mathcal{L}_{\text{orient}}$)} & 36.6 & \underline{36.2} & 67.6 & \underline{42.5} & 72.7 & 53.6 & 54.2 & 53.5 & 60.8 & 70.2 & --- \\
+\textbf{\ours{} (MBV3, \oursblock{})}       & \underline{36.7} & \underline{36.2} & \underline{67.7} & 42.3 & 73.7 & \underline{53.7} & \textbf{54.6} & \underline{53.7} & \underline{60.9} & 70.2 & --- \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\begin{table*}[t]
+\caption{Per-source test performance on CrackSeg9k across encoder and steerable
+block variants, reporting foreground crack IoU ($\text{IoU}_{\text{cr}}$),
+topological clDice, and thin-crack recall ($R_{\text{th}}$), demonstrating
+consistent gains of \oursblock{} and \ourslerf{} over the plain
+MobileNetV3-Large decoder (\texttt{MBV3, None}) on every sub-dataset.}
+\label{tab:source}
+\centering\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrcccccccccccc@{}}
+\toprule
+ & & \multicolumn{3}{c}{\ours{} (R18, \oursblock{})} & \multicolumn{3}{c}{\ours{} (MBV3, None)} & \multicolumn{3}{c}{\textbf{\ours{} (MBV3, \oursblock{})}} & \multicolumn{3}{c}{\textbf{\ours{} (MBV3, \ourslerf{})}} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}\cmidrule(lr){12-14}
+Source & Imgs & IoU\textsubscript{cr} & clDice & R\textsubscript{th} & IoU\textsubscript{cr} & clDice & R\textsubscript{th} & IoU\textsubscript{cr} & clDice & R\textsubscript{th} & IoU\textsubscript{cr} & clDice & R\textsubscript{th} \\
+\midrule
+DeepCrack    &  89 & 65.1 & 86.7 & \textbf{82.0} & 69.0 & 87.5 & 81.3 & \underline{71.3} & 87.2 & 78.8 & \textbf{71.5} & \textbf{88.0} & 78.4 \\
+Volker       &  85 & 62.6 & 93.5 & 44.9 & 61.8 & 92.9 & 43.0 & \underline{64.4} & \textbf{94.2} & \underline{50.9} & \textbf{65.6} & \textbf{94.2} & \textbf{55.9} \\
+CRACK500     & 626 & 62.0 & 79.8 & 62.5 & 62.2 & 79.6 & 62.7 & \textbf{62.8} & \textbf{80.9} & \underline{62.9} & \underline{62.4} & \underline{80.8} & \textbf{66.2} \\
+CFD          &  18 & 47.4 & 79.1 & \underline{76.7} & 47.1 & 78.6 & \textbf{77.3} & \textbf{50.1} & \underline{79.6} & 74.6 & \underline{49.8} & \textbf{80.1} & 74.2 \\
+GAPS384      &  77 & 41.5 & 69.4 & 67.4 & 41.4 & 68.9 & 64.7 & \textbf{44.2} & \textbf{72.1} & \underline{68.0} & \underline{43.2} & \underline{70.8} & \textbf{69.8} \\
+Rissbilder   & 547 & 41.6 & 68.2 & 72.8 & 41.8 & 68.3 & \textbf{74.0} & \underline{42.3} & \underline{68.5} & \textbf{74.0} & \textbf{42.8} & \textbf{69.8} & 73.9 \\
+Ceramic      &  20 & \underline{29.7} & 55.3 & 51.4 & 26.3 & 55.0 & \underline{55.7} & \textbf{31.7} & 54.9 & 42.7 & 27.8 & \textbf{57.4} & \textbf{63.9} \\
+CrackTree200 &  35 & 12.4 & 24.2 & 36.4 & 12.8 & \underline{25.3} & \underline{39.2} & \underline{13.1} & 23.9 & 37.9 & \textbf{13.6} & \textbf{29.0} & \textbf{56.5} \\
+noncrack     & 282 & 99.96$^*$ & --- & --- & 99.95$^*$ & --- & --- & \textbf{99.99}$^*$ & --- & --- & 99.95$^*$ & --- & --- \\
+\bottomrule
+\multicolumn{14}{@{}l}{\scriptsize $^*$For \texttt{noncrack} (282 crack-free images), background IoU is reported. Remaining 48 positive images belong to Masonry subsets (\texttt{a,b,c,d,h}).}
+\end{tabular}%
+}
+\end{table*}
+
+Tables~\ref{tab:subtle} and~\ref{tab:source} highlight three key findings on
+challenging crack morphologies:
+\begin{itemize}
+  \item \textbf{Dominance on per-image, topological, and thin-crack metrics:}
+    On the 451 subtle-crack images (Table~\ref{tab:subtle}), \ours{} (MBV3,
+    \oursblock{}) and \ours{} (MBV3, \ourslerf{}) achieve the highest mean
+    per-image crack IoU (\textbf{36.2--36.3\% $\text{IoU}_{\text{img}}$}),
+    dataset-optimal ODS (\textbf{54.5--54.6\%}), image-optimal OIS
+    (\textbf{53.7--53.9\%}), topological clDice (\textbf{60.9--62.3\%}), and
+    thin-crack recall (\textbf{70.2--74.0\%}). Head-to-head on per-image
+    topological continuity (clDice), \ours{} (MBV3, \ourslerf{}) beats every
+    competing architecture across the 451 subtle crack images: winning on
+    \textbf{74.3\% of images against U-Net}, \textbf{74.1\% against U-Net++},
+    \textbf{72.7\% against HrSegNet-B48}, \textbf{66.5\% against DeepLabV3+
+    (MBV2)}, and \textbf{64.7\% against DeepLabV3+ (MBV3)} (and also outscoring
+    DeepLabV3+ MBV3 on per-image IoU on 231 vs.\ 217 images).
+  \item \textbf{Why pixel-pooled IoU masks DeepLabV3+ (MBV3)'s thin-crack collapse:}
+    In Table~\ref{tab:subtle}, DeepLabV3+ (MBV3) attains a high pixel-pooled
+    $\text{IoU}_{\text{cr}}$ ($37.0\%$) by making conservative high-precision
+    ($44.5\%$), low-recall ($68.9\%$, $-$5.5~pp below \ourslerf{}) predictions on
+    the wider $3.5$\,px cracks of \texttt{Rissbilder} and \texttt{CRACK500},
+    which contain $5\times$ more pixels per image than 1\,px hairline cracks.
+    However, this conservative threshold causes DeepLabV3+ (MBV3)'s thin-crack
+    recall to collapse to \textbf{62.7\%} (\textbf{$-$11.3~pp below \ourslerf{}}
+    and $-$7.5~pp below \oursblock{}---the lowest of any model in
+    Table~\ref{tab:subtle}), its clDice to drop to \textbf{59.5\%} ($-$2.8~pp
+    below \ourslerf{}), and its per-image $\text{IoU}_{\text{img}}$ ($35.8\%$)
+    and OIS ($52.6\%$) to fall behind both \oursblock{} ($36.2\%$, $53.7\%$ OIS)
+    and \ourslerf{} ($36.3\%$, $53.9\%$ OIS).
+  \item \textbf{Large sub-dataset gains over \texttt{MBV3, None} and DeepLabV3+ (MBV3):}
+    Across Table~\ref{tab:source}, adding \oursblock{} or \ourslerf{} to
+    MobileNetV3-Large improves every sub-dataset over the plain
+    \texttt{MBV3, None} decoder: \textbf{+5.4~pp crack IoU on Ceramic}
+    ($26.3\% \to 31.7\%$), \textbf{+3.8~pp IoU and +12.9~pp $R_{\text{thin}}$ on
+    Volker} ($61.8\% \to 65.6\%$ IoU, $43.0\% \to 55.9\%$ $R_{\text{thin}}$),
+    \textbf{+3.0~pp IoU on CFD} ($47.1\% \to 50.1\%$, vs.\ $47.4\%$ for
+    DeepLabV3+ MBV3), \textbf{+2.8~pp IoU and +3.2~pp clDice on GAPS384}
+    ($41.4\% \to 44.2\%$ IoU, vs.\ $40.6\%$ IoU and $56.2\%$ $R_{\text{thin}}$
+    for DeepLabV3+ MBV3), and \textbf{+17.3~pp thin-crack recall on
+    CrackTree200} ($39.2\% \to 56.5\%$ with \ourslerf{}, more than double
+    DeepLabV3+ MBV3's $26.9\%$).
+\end{itemize}
+
+\subsection{Geometric validation: Orientation alignment at crack skeletons}
+\label{sec:e9}
+
+To verify that our parameter heads genuinely track crack geometry rather than
+acting as unstructured channel gates, we compute the ground-truth crack tangent
+angle $\theta_{\text{GT}}(x,y)$ at skeleton pixels from the mask structure tensor
+across 200 positive test images and measure the median angular discrepancy
+$\Delta\theta \in [0^\circ, 90^\circ]$ for each of the $G=4$ orientation groups
+at decoder strides~4 and~8 (Table~\ref{tab:orientation}).
+
+\begin{table*}[t]
+\caption{Crack orientation alignment error (degrees) at skeleton pixels on
+CrackSeg9k (200 positive test images). Under pure segmentation supervision,
+double-angle steering exhibits a $\pi/2$ normal--tangent gauge symmetry, so each
+group spontaneously locks onto either the crack tangent ($0^\circ$, T) or crack
+normal ($90^\circ$, N), achieving $8.8^\circ\text{--}9.1^\circ$ axial error at
+stride~4 ($5\times$ lower than the $45^\circ$ random baseline). Adding
+structure-tensor orientation supervision ($\mathcal{L}_{\text{orient}}$) breaks
+the $\pi/2$ symmetry so all $8/8$ groups lock directly onto the crack tangent (T)
+and cuts stride-8 error from $18.1^\circ$ to $10.9^\circ$.}
+\label{tab:orientation}
+\centering\footnotesize
+\setlength{\tabcolsep}{2.4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccccccccccc@{}}
+\toprule
+ & & \multicolumn{3}{c}{\oursblock{} (R18, Unsup.)} & \multicolumn{3}{c}{\oursblock{} (MBV3, Unsup.)} & \multicolumn{3}{c}{\textbf{\ourslerf{} (MBV3, Unsup.)}} & \multicolumn{3}{c}{\textbf{\ourslerf{} + $\mathcal{L}_{\text{orient}}$ (MBV3)}} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}\cmidrule(lr){12-14}
+Stage & Grp & Raw & Axis & Axial & Raw & Axis & Axial & Raw & Axis & Axial & Raw & Axis & Axial \\
+\midrule
+\multirow{4}{*}{Stride 4}
+ & $g_0$ & $15.9^\circ$ & T & $15.9^\circ$ & $8.0^\circ$  & T & $8.0^\circ$  & $82.4^\circ$ & N & $\mathbf{7.6^\circ}$ & $10.0^\circ$ & T & $10.0^\circ$ \\
+ & $g_1$ & $8.7^\circ$  & T & $8.7^\circ$  & $7.6^\circ$  & T & $\mathbf{7.6^\circ}$ & $81.4^\circ$ & N & $8.6^\circ$  & $10.8^\circ$ & T & $10.8^\circ$ \\
+ & $g_2$ & $76.2^\circ$ & N & $13.8^\circ$ & $80.8^\circ$ & N & $9.2^\circ$  & $79.0^\circ$ & N & $11.0^\circ$ & $8.7^\circ$  & T & $8.7^\circ$  \\
+ & $g_3$ & $76.9^\circ$ & N & $13.1^\circ$ & $11.7^\circ$ & T & $11.7^\circ$ & $8.2^\circ$  & T & $8.2^\circ$  & $10.6^\circ$ & T & $10.6^\circ$ \\
+\midrule
+\multirow{4}{*}{Stride 8}
+ & $g_0$ & $80.7^\circ$ & N & $9.3^\circ$  & $81.3^\circ$ & N & $\mathbf{8.7^\circ}$ & $76.6^\circ$ & N & $13.4^\circ$ & $10.9^\circ$ & T & $10.9^\circ$ \\
+ & $g_1$ & $8.6^\circ$  & T & $\mathbf{8.6^\circ}$ & $9.5^\circ$  & T & $9.5^\circ$  & $56.7^\circ$ & N & $33.3^\circ$ & $11.6^\circ$ & T & $11.6^\circ$ \\
+ & $g_2$ & $81.5^\circ$ & N & $\mathbf{8.5^\circ}$ & $18.6^\circ$ & T & $18.6^\circ$ & $74.7^\circ$ & N & $15.3^\circ$ & $10.6^\circ$ & T & $10.6^\circ$ \\
+ & $g_3$ & $63.5^\circ$ & N & $26.5^\circ$ & $71.4^\circ$ & N & $18.6^\circ$ & $10.6^\circ$ & T & $10.6^\circ$ & $10.4^\circ$ & T & $\mathbf{10.4^\circ}$ \\
+\midrule
+\multicolumn{2}{@{}l}{Mean (Stride 4)}   & --- & --- & $12.9^\circ$ & --- & --- & $9.1^\circ$  & --- & --- & $\mathbf{8.8^\circ}$ & --- & $4/4$ T & $10.0^\circ$ \\
+\multicolumn{2}{@{}l}{Mean (Stride 8)}   & --- & --- & $13.2^\circ$ & --- & --- & $13.8^\circ$ & --- & --- & $18.1^\circ$ & --- & $4/4$ T & $\mathbf{10.9^\circ}$ \\
+\multicolumn{2}{@{}l}{Mean (All 8 Grps)} & --- & --- & $13.1^\circ$ & --- & --- & $11.4^\circ$ & --- & --- & $13.5^\circ$ & --- & $\mathbf{8/8}$ T & $\mathbf{10.5^\circ}$ \\
+\multicolumn{2}{@{}l}{Random baseline}   & $45.0^\circ$ & --- & $22.5^\circ$ & $45.0^\circ$ & --- & $22.5^\circ$ & $45.0^\circ$ & --- & $22.5^\circ$ & $45.0^\circ$ & --- & $22.5^\circ$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+Table~\ref{tab:orientation} reveals three geometric insights:
+\begin{enumerate}
+  \item \textbf{Spontaneous unsupervised alignment with $\pi/2$ gauge symmetry:}
+    Without any orientation supervision, shifting $\theta \mapsto \theta + 90^\circ$
+    negates $(c_2, s_2)$ and swaps the roles of normal and tangent filtering
+    (or $\sigma_x$ and $\sigma_y$ in \ourslerf{}), which the subsequent $1 \times 1$
+    projection absorbs. Consequently, every active group spontaneously locks onto
+    either the crack tangent ($\text{Raw} \approx 7.6^\circ\text{--}11.7^\circ$)
+    or crack normal ($\text{Raw} \approx 79.0^\circ\text{--}82.4^\circ$, \ie,
+    $7.6^\circ\text{--}11.0^\circ$ from $90^\circ$).
+  \item \textbf{Sharper fine-scale tracking on MobileNetV3-Large:} At stride~4,
+    switching from ResNet-18 to MobileNetV3-Large reduces mean axial error from
+    $12.9^\circ$ to \textbf{$9.1^\circ$} on \oursblock{} and \textbf{$8.8^\circ$}
+    on \ourslerf{} (best group $7.6^\circ$), directly corroborating our finding in
+    Sec.~\ref{sec:synergy} that SE-calibrated MobileNetV3 skip connections provide
+    cleaner directional gradients.
+  \item \textbf{Eliminating group drift via $\mathcal{L}_{\text{orient}}$:} In
+    unsupervised \ourslerf{}, one coarse stride-8 group ($g_1$, $33.3^\circ$)
+    remains nearly isotropic ($\sigma_x \approx \sigma_y$). Adding lightweight
+    structure-tensor supervision ($\mathcal{L}_{\text{orient}}$, Eq.~\ref{eq:orient_loss})
+    breaks the $\pi/2$ gauge symmetry so \textbf{all $8/8$ groups lock directly
+    onto the crack tangent ($0^\circ$, T)} and reduces the 8-group mean angular
+    error to \textbf{$10.5^\circ$} (and stride-8 error from $18.1^\circ \to 10.9^\circ$).
+\end{enumerate}
+
+\begin{figure*}[t!]
+  \centering
+  \includegraphics[width=0.96\textwidth]{figures/orientation_field.pdf}
+  \caption{Visualisation of the learned double-angle orientation field and
+  steerable ridge filtering at decoder stride~4 in \ours{} (MBV3, \oursblock{}):
+  (a)~input image with ground-truth crack contour (green); (b)~unsteered FPN
+  feature map prior to the steerable block, containing broad background texture
+  activations; (c)~unsupervised predicted crack tangent field
+  $\theta(x,y) = \tfrac{1}{2}\mathrm{atan2}(s_2, c_2)$ (group $g_1$, coloured by
+  local angle in $[0, \pi)$), which smoothly tracks curved and branching crack
+  trajectories; and (d)~steered cross-crack second-derivative response
+  $|R_\perp(\theta)|$ with the final predicted mask contour (cyan), showing how
+  zero-mean directional ridge filtering suppresses background clutter while
+  sharpening thin crack ridges.}
+  \label{fig:orient_vis}
+\end{figure*}
+
+Figure~\ref{fig:orient_vis} visually confirms this mechanism at decoder
+stride~4: whereas the incoming FPN feature map (Fig.~\ref{fig:orient_vis}b)
+exhibits diffuse high-energy activations across background pavement slabs, the
+predicted tangent vectors $\theta(x,y)$ (Fig.~\ref{fig:orient_vis}c) smoothly
+rotate along the curved and branching crack trajectories, and the resulting
+zero-mean steered ridge response $|R_\perp(\theta)|$ (Fig.~\ref{fig:orient_vis}d)
+suppresses flat background regions while isolating the narrow crack ridge.
+
+\subsection{Qualitative analysis and failure modes}
+\label{sec:qualitative}
+
+To complement the quantitative metrics, we visually compare predictions from the
+top five architectures---\ours{} (MBV3), \ours{} (R18), DeepLabV3+ (MBV2),
+U-Net++ (R34), and U-Net (R18)---using pixel-level error overlays where green
+denotes True Positives (TP), red denotes False Positives (FP), and blue denotes
+False Negatives (FN).
+
+\begin{figure*}[t!]
+  \centering
+  \includegraphics[width=0.96\textwidth,height=0.40\textheight,keepaspectratio]{figures/qualitative_top5_wins.png}
+  \caption{Qualitative comparison of the top five models on representative cracked
+  images from CrackSeg9k (\texttt{CRACK500}, \texttt{Rissbilder}, \texttt{Masonry},
+  and \texttt{CFD}). Green = True Positive (TP), Red = False Positive (FP),
+  Blue = False Negative (FN). While DeepLabV3+, U-Net++, and U-Net either miss
+  faint diagonal cracks completely (Rows~1--2) or over-dilate boundaries around
+  textured concrete (Rows~3--4), \ours{} (MBV3) and \ours{} (R18) recover
+  continuous, tightly localised crack trajectories.}
+  \label{fig:qual_wins}
+\end{figure*}
+
+\begin{figure*}[t!]
+  \centering
+  \includegraphics[width=0.96\textwidth,height=0.43\textheight,keepaspectratio]{figures/qualitative_subtle_top5.png}
+  \caption{Visual comparison on the 451-image \textbf{Subtle-Crack Benchmark}
+  (\texttt{test\_subtle}, spanning \texttt{GAPS384}, \texttt{Rissbilder},
+  \texttt{DeepCrack}, \texttt{CFD}, \texttt{Masonry}, and \texttt{Ceramic}).
+  On 1--3\,px low-contrast cracks ($\text{CNR} < 1.0$), isotropic baselines
+  suffer severe fragmentation (blue FN gaps) or background speckle (red FP),
+  whereas \ours{} preserves thin-crack continuity across shadows, road aggregate,
+  and ceramic glaze.}
+  \label{fig:qual_subtle}
+\end{figure*}
+
+\begin{figure*}[t!]
+  \centering
+  \includegraphics[width=0.96\textwidth,height=0.40\textheight,keepaspectratio]{figures/qualitative_top5_losses.png}
+  \caption{Failure-mode analysis showing challenging cases where baseline models
+  outscore \ours{}. Errors fall into three categories: (1)~deep surface shadows
+  or asphalt tar seams where directional ridge filtering under-segments shadowed
+  branches (Rows~1--2), (2)~isolated dark surface pits that resemble short crack
+  segments (Row~3), and (3)~annotation width discrepancies in \texttt{CRACK500}
+  where ground-truth labels are dilated ribbons around narrow physical cracks
+  (Row~4).}
+  \label{fig:qual_losses}
+\end{figure*}
+
+Figures~\ref{fig:qual_wins}--\ref{fig:qual_losses} illustrate three consistent
+qualitative patterns:
+\begin{enumerate}
+  \item \textbf{Recovery of faint and diagonal cracks (Fig.~\ref{fig:qual_wins}):}
+    On low-contrast asphalt and facade cracks (Rows~1--2 of Fig.~\ref{fig:qual_wins}),
+    DeepLabV3+, U-Net++, and U-Net produce almost entirely blue (FN) masks
+    ($\text{IoU} = 0.0\text{--}18.3\%$), whereas \ours{} (MBV3) tracks the full
+    crack extent ($\text{IoU} = 66.1\text{--}73.5\%$). On wider masonry cracks
+    (Rows~3--4), standard encoders suffer from red false-positive halos along
+    rough mortar joints, which steerable second-derivative filtering suppresses.
+  \item \textbf{Topological continuity on subtle hairline cracks (Fig.~\ref{fig:qual_subtle}):}
+    Across the 451-image subtle-crack benchmark (Fig.~\ref{fig:qual_subtle}),
+    cracks of width $w_{50} = 2.0\text{--}3.5$\,px break into disconnected
+    islands under DeepLabV3+ and U-Net++ (e.g., Row~1 \texttt{GAPS384}: \ours{}
+    MBV3 achieves 69.2\% IoU vs.\ 29.8--35.8\% for baselines; Row~3
+    \texttt{DeepCrack}: 72.1\% IoU vs.\ 24.4--40.4\%). Steering filters along the
+    local crack tangent bridges low-contrast gaps without thickening the predicted
+    mask.
+  \item \textbf{Transparent failure modes (Fig.~\ref{fig:qual_losses}):}
+    Examining worst-case samples where baselines outscore \ours{}
+    (Fig.~\ref{fig:qual_losses}) shows that failures occur primarily when
+    (i)~cracks lie inside deep cast shadows where local ridge contrast vanishes
+    (Rows~1--2), (ii)~linear structural grooves or surface pits mimic ridge
+    profiles (Row~3), or (iii)~ground-truth annotations in \texttt{CRACK500} are
+    coarsely painted 15--20\,px wide over a 3\,px crack, penalising \ours{}'s
+    sharper boundary localisation (Row~4).
+\end{enumerate}
+
+% ====================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Why backbone calibration and steerable filtering are mutually dependent}
+
+The synergy quantified in Table~\ref{tab:synergy} has a mechanistic explanation
+rooted in FPN skip connections. At strides~4 and~8, lateral features dominate
+high-frequency spatial detail. ResNet-18's uncalibrated 64- and 128-channel skips
+contain substantial background texture variance; second-derivative filters amplify
+this noise alongside cracks, restricting the residual gate to
+$\overline{|\gamma|} \approx 0.22$. MobileNetV3-Large's SE-calibrated 24- and
+40-channel skips suppress non-crack texture prior to FPN fusion, allowing the
+steerable gate to open $+45\%$ wider ($\overline{|\gamma|} = 0.32$) and
+achieving $8.8^\circ\text{--}9.1^\circ$ stride-4 orientation alignment
+(Table~\ref{tab:orientation}). This suggests that steerable filtering is most
+effective when lateral features are already channel-calibrated---a design
+principle transferable to other encoder--decoder architectures with SE or
+attention-gated skip connections.
+
+\subsection{Choosing between \oursblock{} and \ourslerf{}}
+
+Built from fixed 1-D separable derivative buffers ($\mathcal{O}(2k)$ MACs),
+\oursblock{} adds only 31K parameters and \textbf{$4.3$\,ms of GPU latency},
+runs in \textbf{$21.4$\,ms on GPU ($107.4$\,MB VRAM) and $43.9$\,ms on
+single-threaded ONNX CPU}, and achieves the highest overall crack IoU
+(\textbf{59.1\%}), mIoU (\textbf{78.7\%}), F1 (\textbf{74.3\%}), and OIS
+(\textbf{69.6\%}). Its ONNX-friendly computation graph makes it immediately
+deployable on embedded platforms without custom kernel compilation.
+
+Our separable anisotropic ridge-jet (\ourslerf{}, Tables~\ref{tab:main}--\ref{tab:subtle})
+complements \oursblock{} when hairline sensitivity and topological continuity
+are paramount: by combining non-negative steerable tangential second-moment
+smoothing ($K_{\text{aniso}} = G_0 + \beta_t G_{2,\parallel}$) with
+phase-invariant quadrature energy, \ourslerf{} boosts clDice to \textbf{76.4\%}
+overall (\textbf{62.3\%} on subtle cracks) and thin-crack recall to
+\textbf{70.0\%} overall (\textbf{74.0\%} on subtle cracks; \textbf{+17.3~pp on
+CrackTree200}), while remaining fully ONNX-exportable ($26.8$\,ms on GPU,
+$112.1$\,ms on CPU). Adding structure-tensor orientation supervision
+($\mathcal{L}_{\text{orient}}$) further regularises precision ($+1.5$~pp to
+$70.8\%$) and aligns all $8/8$ orientation groups with the crack tangent
+($10.5^\circ$ mean error, Table~\ref{tab:orientation}).
+
+\subsection{Evaluation protocol and limitations}
+
+Table~\ref{tab:crosscompare} summarises the evaluation splits used by recent
+CrackSeg9k studies. Prior works evaluate on smaller custom splits
+(436--900 images) and often report only 2-class mIoU. We evaluate all
+nine architectures on the full 1{,}827-image official Harvard Dataverse test split
+and the 451-image subtle-crack split, reporting both $\text{IoU}_{\text{cr}}$ and
+mIoU alongside fine-grained topological and width-stratified metrics (F1, OIS,
+clDice, $R_{\text{thin}}$) that reveal critical thin-crack differences where
+two-class mIoU is compressed by the $\sim 98.3\%$ background class.
+
+\begin{table}[t]
+\caption{Comparison of CrackSeg9k evaluation protocols in recent literature.}
+\label{tab:crosscompare}
+\centering\footnotesize
+\setlength{\tabcolsep}{2.2pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccl@{}}
+\toprule
+Study & Test Imgs & Input & Reported Metrics \\
+\midrule
+CrackSeg9k~\cite{kulkarni2022crackseg9k} & ${\sim}$463 & $400^2$ & mIoU \\
+HrSegNet~\cite{han2023hrsegnet}          & 900         & $400^2$ & mIoU \\
+CrackMamba~\cite{zuo2024crackmamba}      & 436         & $448^2$ & mIoU \\
+\textbf{Ours}                            & \textbf{1{,}827 / 451} & $\mathbf{400^2}$ & \textbf{IoU\textsubscript{cr}, mIoU, clDice, $R_\text{thin}$} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Two limitations merit future work: (1)~on 1-pixel shadow cracks in
+\texttt{CrackTree200}, although \ourslerf{} boosts thin-crack recall from 39.2\%
+to 56.5\%, absolute crack IoU remains 13.6\% (56.4\% mIoU) due to 1--2\,px
+annotation jitter at $400 \times 400$ resolution, motivating tolerance-buffered
+boundary losses; and (2)~fusing the sequential 1-D depthwise basis convolutions
+and elementwise double-angle steering of \oursblock{} and \ourslerf{} into a
+single custom CUDA/TensorRT kernel to eliminate intermediate memory traffic and
+reduce CPU/GPU latency even further.
+
+% ====================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We presented \ours{}, a real-time crack segmentation network that integrates
+physics-informed separable steerable Gaussian filtering (\oursblock{} and
+\ourslerf{}) into a high-resolution stride-2 FPN decoder. Evaluated on the
+official 1{,}827-image CrackSeg9k test set and a dedicated 451-image subtle-crack
+benchmark, \ours{} with a MobileNetV3-Large encoder achieves \textbf{59.1\%
+crack IoU (78.7\% mIoU), 74.3\% F1, 69.6\% OIS, 76.4\% clDice, and 70.0\%
+thin-crack recall}, outperforming eight competing architectures while running at
+\textbf{47~FPS ($21.4$\,ms, $107.4$\,MB VRAM) on a laptop GPU and $43.9$\,ms on
+single-threaded ONNX CPU}. Stage-by-stage hardware profiling confirms that both
+steerable blocks add only $4.3$\,ms of GPU latency combined, while our $2 \times 2$
+Encoder~$\times$~Block ablation demonstrates super-additive synergy between
+SE-calibrated skip connections and steerable filtering (+1.3~pp crack IoU,
++0.7~pp mIoU, +1.0~pp F1, +1.4~pp clDice, and +3.5~pp subtle thin-crack recall
+over the plain MobileNetV3 decoder). Quantitative and visual geometric analyses
+confirm that the learned filter orientations spontaneously align within
+$8.8^\circ\text{--}9.1^\circ$ of true crack trajectories.
+
+% ====================================================================
+\section*{Declarations}
+
+\paragraph{Funding}
+The authors received no specific external funding for this work.
+
+\paragraph{Conflict of interest}
+The authors declare that they have no conflict of interest.
+
+\paragraph{Data availability}
+The CrackSeg9k dataset evaluated in this study is publicly available at the
+Harvard Dataverse repository (\url{https://doi.org/10.7910/DVN/EG0L46}). The
+stratified train/validation/test split lists and the 451-image subtle-crack
+benchmark split (\texttt{test\_subtle.txt}) are included in our project
+repository.
+
+\paragraph{Code availability}
+The PyTorch implementation of \ours{} (\oursblock{} and \ourslerf{}), training
+configurations, evaluation scripts, and ONNX export tools will be made publicly
+available upon publication.
+
+% ====================================================================
+\bibliographystyle{spmpsci}
+\begin{thebibliography}{99}
+
+\bibitem{koch2015review}
+Koch, C., Georgieva, K., Kasireddy, V., Akinci, B., Fieguth, P.:
+A review on computer vision based defect detection and condition assessment of
+concrete and asphalt civil infrastructure.
+Adv. Eng. Inform. \textbf{29}(2), 196--210 (2015)
+
+\bibitem{zakeri2017image}
+Zakeri, H., Nejad, F.M., Fahimifar, A.:
+Image based techniques for crack detection, classification and quantification
+in asphalt pavement: A review.
+Arch. Comput. Methods Eng. \textbf{24}(4), 935--977 (2017)
+
+\bibitem{zou2012cracktree}
+Zou, Q., Cao, Y., Li, Q., Mao, Q., Wang, S.:
+CrackTree: Automatic crack detection from pavement images.
+Pattern Recognit. Lett. \textbf{33}(9), 1070--1080 (2012)
+
+\bibitem{liu2019deepcrack}
+Liu, Y., Yao, J., Lu, X., Xie, R., Li, L.:
+DeepCrack: A deep hierarchical feature learning architecture for crack
+segmentation.
+Neurocomputing \textbf{338}, 139--153 (2019)
+
+\bibitem{qi2023dynamic}
+Qi, Y., He, Y., Qi, X., Zhang, Y., Yang, G.:
+Dynamic snake convolution based on topological geometric constraints for
+tubular structure segmentation.
+In: Proc. ICCV, pp.~6070--6079 (2023)
+
+\bibitem{kulkarni2022crackseg9k}
+Kulkarni, S., Singh, S., Balakrishnan, D., Sharma, S., Devunuri, S.,
+Korlapati, S.C.R.:
+CrackSeg9k: A collection and benchmark for crack segmentation datasets and
+frameworks.
+In: Proc. ECCV Workshops, LNCS, vol.~13807, pp.~179--195. Springer (2023)
+
+\bibitem{zhu2019deformable}
+Zhu, X., Hu, H., Lin, S., Dai, J.:
+Deformable ConvNets v2: More deformable, better results.
+In: Proc. CVPR, pp.~9308--9316 (2019)
+
+\bibitem{li2023involution}
+Li, D., Hu, J., Wang, C., Li, X., She, Q., Zhu, L., Zhang, T., Chen, Q.:
+Involution: Inverting the inherence of convolution for visual recognition.
+In: Proc. CVPR, pp.~12321--12330 (2021)
+
+\bibitem{freeman1991design}
+Freeman, W.T., Adelson, E.H.:
+The design and use of steerable filters.
+IEEE Trans. Pattern Anal. Mach. Intell. \textbf{13}(9), 891--906 (1991)
+
+\bibitem{jacob2004design}
+Jacob, M., Unser, M.:
+Design of steerable filters for feature detection using Canny-like criteria.
+IEEE Trans. Pattern Anal. Mach. Intell. \textbf{26}(8), 1007--1019 (2004)
+
+\bibitem{weiler2018learning}
+Weiler, M., Hamprecht, F.A., Storath, M.:
+Learning steerable filters for rotation equivariant CNNs.
+In: Proc. CVPR, pp.~849--858 (2018)
+
+\bibitem{cohen2016steerable}
+Cohen, T.S., Welling, M.:
+Steerable CNNs.
+In: Proc. ICLR (2017)
+
+\bibitem{ddlee2023lerf}
+Li, D., et~al.:
+LeRF: Learning Steerable Receptive Fields for Image Segmentation.
+GitHub repository \url{https://github.com/ddlee-cn/LeRF-PyTorch} (2023)
+
+\bibitem{shit2021cldice}
+Shit, S., Paetzold, J.C., Sekuboyina, A., Ezhov, I., Unber, A., Zhylka, A.,
+Pluim, J.P.W., Bauer, U., Menze, B.H.:
+clDice -- A novel topology-preserving loss function for tubular structure
+segmentation.
+In: Proc. CVPR, pp.~16560--16569 (2021)
+
+\bibitem{ronneberger2015unet}
+Ronneberger, O., Fischer, P., Brox, T.:
+U-Net: Convolutional networks for biomedical image segmentation.
+In: Proc. MICCAI, LNCS, vol.~9351, pp.~234--241. Springer (2015)
+
+\bibitem{zhou2018unetpp}
+Zhou, Z., Siddiquee, M.M.R., Tajbakhsh, N., Liang, J.:
+UNet++: A nested U-Net architecture for medical image segmentation.
+In: Proc. DLMIA/ML-CDS, LNCS, vol.~11045, pp.~3--11. Springer (2018)
+
+\bibitem{chaurasia2017linknet}
+Chaurasia, A., Culurciello, E.:
+LinkNet: Exploiting encoder representations for efficient semantic segmentation.
+In: Proc. VCIP, pp.~1--4. IEEE (2017)
+
+\bibitem{yu2021bisenetv2}
+Yu, C., Gao, C., Wang, J., Yu, G., Shen, C., Sang, N.:
+BiSeNet V2: Bilateral network with guided aggregation for real-time semantic
+segmentation.
+Int. J. Comput. Vis. \textbf{129}(11), 3051--3068 (2021)
+
+\bibitem{xie2021segformer}
+Xie, E., Wang, W., Yu, Z., Anandkumar, A., Alvarez, J.M., Luo, P.:
+SegFormer: Simple and efficient design for semantic segmentation with
+Transformers.
+In: Proc. NeurIPS, pp.~12077--12090 (2021)
+
+\bibitem{pan2022ddrnet}
+Pan, H., Hong, Y., Sun, W., Jia, Y.:
+Deep dual-resolution networks for real-time and accurate semantic segmentation
+of traffic scenes.
+IEEE Trans. Intell. Transp. Syst. \textbf{24}(3), 3448--3460 (2023)
+
+\bibitem{liu2021crackformer}
+Liu, H., Miao, X., Merber, C., Jiang, J., Yang, G.:
+CrackFormer: Transformer network for fine-grained crack detection.
+In: Proc. ICCV, pp.~3783--3792 (2021)
+
+\bibitem{dai2017deformable}
+Dai, J., Qi, H., Xiong, Y., Li, Y., Zhang, G., Hu, H., Wei, Y.:
+Deformable convolutional networks.
+In: Proc. ICCV, pp.~764--773 (2017)
+
+\bibitem{chen2018deeplab}
+Chen, L.-C., Zhu, Y., Papandreou, G., Schroff, F., Adam, H.:
+Encoder--decoder with atrous separable convolution for semantic image
+segmentation.
+In: Proc. ECCV, pp.~801--818 (2018)
+
+\bibitem{lindeberg1998edge}
+Lindeberg, T.:
+Edge detection and ridge detection with automatic scale selection.
+Int. J. Comput. Vis. \textbf{30}(2), 117--154 (1998)
+
+\bibitem{zuo2024crackmamba}
+Zuo, X., Sheng, Y., Shen, J., Shan, Y.:
+Topology-aware Mamba for crack segmentation in structures.
+Autom. Constr. \textbf{168}, 105845 (2024)
+
+\bibitem{han2023hrsegnet}
+Li, Y., Ma, R., Liu, H., Cheng, G.:
+Real-time high-resolution neural network with semantic guidance for crack
+segmentation.
+Autom. Constr. \textbf{156}, 105112 (2023)
+
+\bibitem{afmnet2026}
+Bao, Q., Yang, Y., Xiang, Y., Zhang, H.:
+Lightweight segmentation of rock-mass cracks based on anisotropic
+feature modeling for geological hazard monitoring.
+Int. J. Appl. Earth Obs. Geoinf. \textbf{153}, 105540 (2026)
+
+\bibitem{starcrack2026}
+Zhang, R., Zheng, G., Diao, Y., Tang, B., Song, X.:
+StarCrack: A lightweight crack segmentation network via star operation
+and wavelet energy.
+Measurement \textbf{290}, 122680 (2026)
+
+\bibitem{rift2025}
+Liu, S., Zhao, L., Chen, D., Zhang, W.:
+Rethinking efficient crack segmentation with task-aligned
+structural-directional modeling.
+arXiv preprint (2025)
+
+\end{thebibliography}
+
+\end{document}

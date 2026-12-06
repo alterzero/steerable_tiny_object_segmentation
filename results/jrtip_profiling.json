@@ -1,0 +1,28 @@
+{
+  "mbv3_lerf": {
+    "name": "ours_mbv3_g2_lerf",
+    "params_M": 3.305,
+    "gmacs": 2.102,
+    "ms_fp32": 26.76,
+    "ms_fp16": 27.64,
+    "ms_onnx_cpu": 112.09
+  },
+  "stage_breakdown": {
+    "R18": {
+      "encoder_ms": 4.59,
+      "fpn_decoder_ms": 4.65,
+      "block_s8_ms": 1.51,
+      "block_s4_ms": 2.78,
+      "total_ms": 13.03,
+      "peak_vram_mb": 119.0
+    },
+    "MBV3": {
+      "encoder_ms": 11.97,
+      "fpn_decoder_ms": 4.65,
+      "block_s8_ms": 1.55,
+      "block_s4_ms": 2.76,
+      "total_ms": 19.89,
+      "peak_vram_mb": 107.4
+    }
+  }
+}

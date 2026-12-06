@@ -1,0 +1,27 @@
+# E12 Novelty upgrades: unlocking steerable ridge filtering & calibrated skeleton supervision.
+exp: E12_novelty
+base: configs/base.yaml
+seeds: [0, 1, 2]
+runs:
+  # 1. Fast O(2k) shared-theta separable G2 ridge + tangent smoothing (replaces 488s/ep g2_ridge+aniso)
+  - {name: r18_g2_aniso_fast,        set: [model.block=g2_aniso_fast]}
+  - {name: r18_g2_lerf,              set: [model.block=g2_lerf]}
+  - {name: r18_aniso_lerf,           set: [model.block=aniso_lerf]}
+  # 2. Expanded G-Family: G0+G1+G2 Quadrature 2-Jet, G2+G4 Canny-Optimal Ridge, and Analytical Hessian Eigen-Ridge
+  - {name: r18_g_jet,                set: [model.block=g_jet]}
+  - {name: r18_g2_g4,                set: [model.block=g2_g4]}
+  - {name: r18_g2_eigen,             set: [model.block=g2_eigen]}
+  # 3. Pre-ReLU unclipped residual + non-zero gate init (init_gamma=0.1) + self-supervised GT orientation loss
+  - {name: r18_g2_orient_sup,        set: [model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2]}
+  # 4. Combined fast shared-theta steerable ridge-aniso + orientation supervision
+  - {name: r18_g2_aniso_fast_orient, set: [model.block=g2_aniso_fast, model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2]}
+  - {name: r18_g2_lerf_orient,       set: [model.block=g2_lerf, model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2]}
+  # 5. Full R18 upgrade: G-Jet / G2-Aniso-Fast + orientation supervision + calibrated clDice & boundary loss
+  - {name: r18_g2_full,              set: [model.block=g2_aniso_fast, model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2, loss.cldice_cal=0.2, loss.boundary=0.2]}
+  - {name: r18_g_jet_full,           set: [model.block=g_jet, model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2, loss.cldice_cal=0.2, loss.boundary=0.2]}
+  # 6. MobileNetV3-Large ablation: plain decoder vs G2-Ridge vs full upgraded G-Jet & SteerableAniso
+  - {name: mbv3_none,                set: [model.encoder=mobilenetv3_large_100, model.block=none]}
+  - {name: mbv3_g2_lerf,             set: [model.encoder=mobilenetv3_large_100, model.block=g2_lerf]}
+  - {name: mbv3_g2_lerf_orient,      set: [model.encoder=mobilenetv3_large_100, model.block=g2_lerf, model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2]}
+  - {name: mbv3_g2_aniso_fast_full,  set: [model.encoder=mobilenetv3_large_100, model.block=g2_aniso_fast, model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2, loss.cldice_cal=0.2, loss.boundary=0.2]}
+  - {name: mbv3_g_jet_full,          set: [model.encoder=mobilenetv3_large_100, model.block=g_jet, model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2, loss.cldice_cal=0.2, loss.boundary=0.2]}

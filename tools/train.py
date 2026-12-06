@@ -16,9 +16,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
     ap.add_argument("--set", nargs="*", default=[], help="dotted overrides, e.g. train.epochs=50")
+    ap.add_argument("--out", default=None, help="explicit output directory (optional; overrides out_dir/exp/name)")
     ap.add_argument("--no-test", action="store_true")
     a = ap.parse_args()
     cfg = load_config(a.config, a.set)
+    if a.out:
+        cfg["run_dir"] = a.out
     out = train(cfg)
     if not a.no_test:
         device = device_of(cfg)

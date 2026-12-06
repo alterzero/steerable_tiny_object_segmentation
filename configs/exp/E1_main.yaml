@@ -8,9 +8,11 @@ runs:
   - {name: unet_r18,        set: [model.name=smp:Unet:resnet18]}
   - {name: linknet_r18,     set: [model.name=smp:Linknet:resnet18]}
   - {name: deeplabv3p_mbv2, set: [model.name=smp:DeepLabV3Plus:mobilenet_v2]}
+  - {name: deeplabv3p_mbv3, set: [model.name=smp:DeepLabV3Plus:timm-mobilenetv3_large_100]}
   - {name: segformer_b0,    set: [model.name=smp:Segformer:mit_b0]}
   - {name: bisenetv2,       set: [model.name=bisenetv2]}
-  - {name: unetpp_r34,      set: [model.name=smp:UnetPlusPlus:resnet34]}   # accuracy reference, not real-time
+  - {name: hrsegnet_b48,    set: [model.name=hrsegnet_b48]}
+  #- {name: unetpp_r34,      set: [model.name=smp:UnetPlusPlus:resnet34]}   # accuracy reference, not real-time
   # Trained in their official repos on splits/crackseg9k_s0, scored with tools/evaluate.py --pred-dir:
   - {name: pidnet_s,        train: false}
   - {name: ddrnet23_slim,   train: false}

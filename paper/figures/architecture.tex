@@ -1,0 +1,296 @@
+% Fig. 1: SteerCrackNet architecture overview (Publication Quality)
+\documentclass[tikz,border=4pt]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds}
+\usepackage{amsmath,amssymb}
+\usepackage[T1]{fontenc}
+\usepackage{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+
+% Color Palette (Modern scientific publication palette)
+\definecolor{encFill}{HTML}{2B5B84}
+\definecolor{encBorder}{HTML}{1B3B56}
+\definecolor{encLight}{HTML}{EBF2F7}
+
+\definecolor{decFill}{HTML}{2E8B57}
+\definecolor{decBorder}{HTML}{1E5D3A}
+\definecolor{decLight}{HTML}{EAF5EE}
+
+\definecolor{blkFill}{HTML}{C0392B}
+\definecolor{blkBorder}{HTML}{7B241C}
+\definecolor{blkLight}{HTML}{FDEDEC}
+
+\definecolor{ppmFill}{HTML}{6C3483}
+\definecolor{ppmBorder}{HTML}{4A235A}
+\definecolor{ppmLight}{HTML}{F5EEF8}
+
+\definecolor{headFill}{HTML}{D68910}
+\definecolor{headBorder}{HTML}{9A6309}
+\definecolor{headLight}{HTML}{FEF9E7}
+
+\definecolor{panelBg}{HTML}{F8FAFC}
+\definecolor{panelBorder}{HTML}{CBD5E1}
+\definecolor{lineGray}{HTML}{475569}
+\definecolor{skipColor}{HTML}{64748B}
+\definecolor{guideColor}{HTML}{B91C1C}
+
+\begin{document}
+\begin{tikzpicture}[
+  >=Stealth,
+  font=\sffamily,
+  basebox/.style={
+    draw, rounded corners=2.5pt, thick,
+    font=\scriptsize\bfseries, align=center, inner sep=3.5pt
+  },
+  enc/.style={
+    basebox, fill=encFill, draw=encBorder, text=white,
+    minimum width=1.10cm
+  },
+  dec/.style={
+    basebox, fill=decFill, draw=decBorder, text=white,
+    minimum width=1.10cm, minimum height=0.82cm
+  },
+  blk/.style={
+    basebox, fill=blkFill, draw=blkBorder, text=white,
+    minimum width=1.35cm, minimum height=0.82cm
+  },
+  ppm/.style={
+    basebox, fill=ppmFill, draw=ppmBorder, text=white,
+    minimum width=1.45cm, minimum height=0.82cm
+  },
+  hd/.style={
+    basebox, fill=headFill, draw=headBorder, text=white,
+    minimum width=1.48cm, minimum height=0.82cm
+  },
+  subbox/.style={
+    draw=lineGray!80, fill=white, rounded corners=2pt, semithick,
+    font=\tiny\bfseries, text=black!85, inner sep=3pt, align=center,
+    minimum height=0.44cm
+  },
+  opcirc/.style={
+    draw=lineGray, fill=white, circle, semithick,
+    minimum size=0.38cm, inner sep=0pt, font=\tiny\bfseries, text=black!85, align=center
+  },
+  badge/.style={
+    draw=skipColor!75, fill=white, rounded corners=1.5pt, thin,
+    font=\tiny, text=black!80, inner sep=1.8pt, align=center
+  },
+  dimlbl/.style={
+    font=\tiny, text=black!75, align=center
+  },
+  arr/.style={->, thick, draw=lineGray},
+  subarr/.style={->, semithick, draw=lineGray!90},
+  skiparr/.style={->, thick, draw=skipColor, densely dashed},
+  guidearr/.style={->, semithick, draw=guideColor!75, densely dotted},
+]
+
+% ======================================================================
+% 1. TOP SECTION: MAIN ENCODER-DECODER PIPELINE
+% ======================================================================
+\def\encY{0.0}
+\def\decY{2.70}
+
+% X-coordinates for columns (generously spaced across 19.5 cm)
+\def\xImg{0.55}
+\def\xEtwo{3.10}
+\def\xEfour{6.30}
+\def\xEeight{9.65}
+\def\xEsixteen{12.80}
+\def\xEthirtytwo{15.40}
+\def\xPPM{18.00}
+
+% ── Input Image Card (with crack illustration) ─────────────────────────
+\node[draw=black!70, fill=black!15, rounded corners=2pt, thick,
+      minimum width=1.10cm, minimum height=1.50cm] (img) at (\xImg, \encY) {};
+\draw[black!75, line width=0.9pt, rounded corners=0.5pt]
+  ($(img.south west)+(0.18,0.18)$) -- ++(0.18,0.30) -- ++(0.08,0.26)
+  -- ++(0.22,0.34) -- ++(0.16,0.22);
+\draw[black!55, line width=0.5pt]
+  ($(img.south west)+(0.44,0.74)$) -- ++(0.24,-0.12);
+\node[font=\tiny\bfseries, text=black!85, fill=white, fill opacity=0.88,
+      text opacity=1, rounded corners=1pt, inner sep=1.5pt] at (img.center) {Input $\mathbf{I}$};
+\node[dimlbl, below=4pt of img] {$3{\times}H{\times}W$};
+
+% ── Backbone Encoder Stages (tapering height = spatial reduction) ──────
+\foreach \x/\h in {\xEtwo/1.46, \xEfour/1.22, \xEeight/0.98, \xEsixteen/0.78, \xEthirtytwo/0.62} {
+  \fill[encBorder!35, rounded corners=2.5pt]
+    (\x-0.55+0.06, \encY-\h/2-0.06) rectangle (\x+0.55+0.06, \encY+\h/2-0.06);
+}
+
+\node[enc, minimum height=1.46cm] (e2)  at (\xEtwo, \encY)       {E$_2$\\[1pt]{\tiny stride 2}};
+\node[enc, minimum height=1.22cm] (e4)  at (\xEfour, \encY)      {E$_4$\\[1pt]{\tiny stride 4}};
+\node[enc, minimum height=0.98cm] (e8)  at (\xEeight, \encY)     {E$_8$\\[1pt]{\tiny stride 8}};
+\node[enc, minimum height=0.78cm] (e16) at (\xEsixteen, \encY)   {E$_{16}$\\[1pt]{\tiny stride 16}};
+\node[enc, minimum height=0.62cm] (e32) at (\xEthirtytwo, \encY) {E$_{32}$\\[1pt]{\tiny stride 32}};
+
+% Encoder dimension labels (ResNet-18 / MobileNetV3-L)
+\node[dimlbl, below=4pt of e2]  {$\tfrac{H}{2}{\times}\tfrac{W}{2}$\\[1pt]$C{=}64\,/\,16$};
+\node[dimlbl, below=4pt of e4]  {$\tfrac{H}{4}{\times}\tfrac{W}{4}$\\[1pt]$C{=}64\,/\,24$};
+\node[dimlbl, below=4pt of e8]  {$\tfrac{H}{8}{\times}\tfrac{W}{8}$\\[1pt]$C{=}128\,/\,40$};
+\node[dimlbl, below=4pt of e16] {$\tfrac{H}{16}{\times}\tfrac{W}{16}$\\[1pt]$C{=}256\,/\,112$};
+\node[dimlbl, below=4pt of e32] {$\tfrac{H}{32}{\times}\tfrac{W}{32}$\\[1pt]$C{=}512\,/\,960$};
+
+% ── LitePPM Context Module at Stride 32 ────────────────────────────────
+\fill[ppmBorder!35, rounded corners=2.5pt]
+  (\xPPM-0.725+0.06, \encY-0.41-0.06) rectangle (\xPPM+0.725+0.06, \encY+0.41-0.06);
+\node[ppm] (ppm) at (\xPPM, \encY) {LitePPM\\[1pt]{\tiny Context (b)}};
+\node[dimlbl, below=4pt of ppm] {$\tfrac{H}{32}{\times}\tfrac{W}{32}$\\[1pt]$C{=}128$};
+
+% Encoder horizontal arrows
+\draw[arr] (img) -- node[above, font=\tiny, text=black!65] {stem} (e2);
+\draw[arr] (e2)  -- (e4);
+\draw[arr] (e4)  -- (e8);
+\draw[arr] (e8)  -- (e16);
+\draw[arr] (e16) -- (e32);
+\draw[arr] (e32) -- (ppm);
+
+% ── Top-Down Decoder Stages & G2-Ridge Blocks ──────────────────────────
+\node[dec] (d16) at (\xEsixteen, \decY) {D$_{16}$\\[1pt]{\tiny Stage (a)}};
+\node[dec] (d8)  at (\xEeight, \decY)   {D$_8$\\[1pt]{\tiny Stage (a)}};
+\node[blk] (b8)  at ({(\xEeight+\xEfour)/2}, \decY) {G$_2$-Ridge\\[1pt]{\tiny Block (Fig.\,2)}};
+\node[dec] (d4)  at (\xEfour, \decY)    {D$_4$\\[1pt]{\tiny Stage (a)}};
+\node[blk] (b4)  at ({(\xEfour+\xEtwo)/2}, \decY)   {G$_2$-Ridge\\[1pt]{\tiny Block (Fig.\,2)}};
+\node[dec] (d2)  at (\xEtwo, \decY)     {D$_2$\\[1pt]{\tiny Stage (a)}};
+
+% Segmentation Head & Output Mask
+\node[hd] (head) at (1.15, \decY) {Seg.\ Head\\[1pt]{\tiny $3{\times}3 \to 1{\times}1 \to {\uparrow}2{\times}$}};
+
+\node[draw=black!80, fill=black!85, rounded corners=2pt, thick,
+      minimum width=1.10cm, minimum height=1.35cm] (out) at (-0.65, \decY) {};
+\draw[white, line width=1.1pt, rounded corners=0.5pt]
+  ($(out.south west)+(0.18,0.16)$) -- ++(0.18,0.28) -- ++(0.08,0.24)
+  -- ++(0.22,0.30) -- ++(0.16,0.20);
+\draw[white!85, line width=0.6pt]
+  ($(out.south west)+(0.44,0.68)$) -- ++(0.24,-0.10);
+\node[font=\tiny\bfseries, text=white, anchor=north west, inner sep=2pt] at (out.north west) {$\hat{\mathbf{y}}$};
+
+% Decoder dimension labels (stacked 2-line format so they never collide)
+\node[dimlbl, above=3pt of d16]  {$\tfrac{H}{16}{\times}\tfrac{W}{16}$\\[1pt]$C{=}128$};
+\node[dimlbl, above=3pt of d8]   {$\tfrac{H}{8}{\times}\tfrac{W}{8}$\\[1pt]$C{=}96$};
+\node[dimlbl, above=3pt of b8, text=blkFill] {\textbf{stride 8}\\[1pt]$C{=}96$};
+\node[dimlbl, above=3pt of d4]   {$\tfrac{H}{4}{\times}\tfrac{W}{4}$\\[1pt]$C{=}64$};
+\node[dimlbl, above=3pt of b4, text=blkFill] {\textbf{stride 4}\\[1pt]$C{=}64$};
+\node[dimlbl, above=3pt of d2]   {$\tfrac{H}{2}{\times}\tfrac{W}{2}$\\[1pt]$C{=}32$};
+\node[dimlbl, above=3pt of head] {$C{=}32 \to 1$\\[1pt]${\uparrow}H{\times}W$};
+\node[dimlbl, above=3pt of out]  {Crack Mask\\[1pt]$1{\times}H{\times}W$};
+
+% ── Decoder Top-Down Flow Arrows ───────────────────────────────────────
+\draw[arr] (ppm.north) |- (d16.east)
+  node[pos=0.72, above, font=\tiny, text=black!65] {$C{=}128$};
+\draw[arr] (d16) -- (d8);
+\draw[arr] (d8)  -- (b8);
+\draw[arr] (b8)  -- (d4);
+\draw[arr] (d4)  -- (b4);
+\draw[arr] (b4)  -- (d2);
+\draw[arr] (d2)  -- (head);
+\draw[arr] (head) -- (out);
+
+% ── Lateral Skip Connections (Encoder -> Decoder) ──────────────────────
+\foreach \e/\d in {e16/d16, e8/d8, e4/d4, e2/d2} {
+  \draw[skiparr] (\e.north) -- (\d.south);
+  \node[badge] at (\e |- 0, 1.18) {Lat.\ $1{\times}1$};
+}
+
+% ── Optional Image Guide Path to G2-Ridge Blocks (routed above badges) ─
+\coordinate (guideTurn) at (\xImg, 1.82);
+\draw[guidearr] (img.north) -- (guideTurn) -| (b4.south);
+\draw[guidearr] (guideTurn) -| (b8.south);
+\node[font=\tiny\itshape, text=guideColor!90, fill=white, inner sep=1.2pt]
+  at ({(\xImg+\xEtwo)/2}, 1.82) {image guide $\mathbf{I}$ (optional)};
+
+
+% ======================================================================
+% 2. BOTTOM SECTION: ZOOMED-IN MODULE CALLOUTS (a) & (b) + LEGEND
+% ======================================================================
+\def\panelTop{-1.75}
+\def\panelBot{-4.65}
+
+% ── Panel (a): Decoder Stage D_r ───────────────────────────────────────
+\draw[fill=decLight!45, draw=decBorder!50, rounded corners=4pt, semithick]
+  (-1.20, \panelBot) rectangle (6.92, \panelTop);
+\node[anchor=north west, font=\scriptsize\bfseries, text=decBorder]
+  at (-1.02, \panelTop-0.10) {(a) FPN Decoder Stage $\mathbf{D}_r$ ($r \in \{16, 8, 4, 2\}$)};
+
+\node[font=\tiny\bfseries, text=decBorder, align=center] (inTop) at (-0.75, -2.72)
+  {$\mathbf{y}_{2r}$\\[2pt]{\tiny (stride $2r$)}};
+
+\node[subbox, right=0.18cm of inTop] (red1x1) {Reduce $1{\times}1$\\[1pt]{\tiny + BN + ReLU}};
+\node[subbox, right=0.16cm of red1x1] (ups) {Bilinear\\[1pt]{\tiny Upsample $2{\times}$}};
+\node[opcirc, right=0.18cm of ups, fill=decLight] (sumD) {$+$};
+
+\node[font=\tiny\bfseries, text=encBorder] (inLat) at (0.45, -3.98) {$\mathbf{E}_r$ skip};
+\node[subbox, right=0.22cm of inLat] (lat1x1) {Lateral $1{\times}1$\\[1pt]{\tiny + BN + ReLU}};
+
+\node[subbox, right=0.18cm of sumD, fill=decLight!70] (dwsep) {Refine (\textsf{dw\_sep})\\[1pt]{\tiny DW $3{\times}3$ + PW $1{\times}1$}};
+\node[font=\tiny\bfseries, text=decBorder, align=center, right=0.18cm of dwsep] (outDr)
+  {$\mathbf{d}_r$\\[2pt]{\tiny ($C_r$ ch)}};
+
+\draw[subarr] (inTop) -- (red1x1);
+\draw[subarr] (red1x1) -- (ups);
+\draw[subarr] (ups) -- (sumD);
+\draw[subarr] (inLat) -- (lat1x1);
+\draw[subarr] (lat1x1) -| (sumD.south);
+\draw[subarr] (sumD) -- (dwsep);
+\draw[subarr] (dwsep) -- (outDr);
+
+
+% ── Panel (b): LitePPM Context Module ──────────────────────────────────
+\draw[fill=ppmLight!45, draw=ppmBorder!50, rounded corners=4pt, semithick]
+  (7.12, \panelBot) rectangle (15.72, \panelTop);
+\node[anchor=north west, font=\scriptsize\bfseries, text=ppmBorder]
+  at (7.30, \panelTop-0.10) {(b) LitePPM Context Module (Stride 32, ONNX-friendly)};
+
+\node[font=\tiny\bfseries, text=encBorder] (inE32) at (7.52, -3.35) {$\mathbf{E}_{32}$};
+\node[subbox, right=0.22cm of inE32] (ppmRed) {$1{\times}1$ Conv\\[1pt]{\tiny $C_{32}{\to}128$}};
+
+\coordinate[right=0.22cm of ppmRed] (ppmSplit);
+\fill[lineGray!90] (ppmSplit) circle (1.3pt);
+
+\node[subbox, minimum width=3.45cm, minimum height=0.35cm, anchor=west] (p0) at ($(ppmSplit)+(0.28,  0.90)$)
+  {Identity ($128$ ch)};
+\node[subbox, minimum width=3.45cm, minimum height=0.35cm, anchor=west] (p1) at ($(ppmSplit)+(0.28,  0.30)$)
+  {AvgPool $5{\times}5$, s2 $\to 1{\times}1\,(42) \to {\uparrow}$};
+\node[subbox, minimum width=3.45cm, minimum height=0.35cm, anchor=west] (p2) at ($(ppmSplit)+(0.28, -0.30)$)
+  {AvgPool $9{\times}9$, s4 $\to 1{\times}1\,(42) \to {\uparrow}$};
+\node[subbox, minimum width=3.45cm, minimum height=0.35cm, anchor=west] (p3) at ($(ppmSplit)+(0.28, -0.90)$)
+  {Global AvgPool $\to 1{\times}1\,(42) \to {\uparrow}$};
+
+\node[subbox, fill=ppmLight!80, minimum width=0.82cm, minimum height=2.05cm, anchor=west]
+  (ppmCat) at ($(p1.east)+(0.28, -0.30)$) {Concat\\[2pt]{\tiny $254$ ch}};
+\node[subbox, right=0.24cm of ppmCat] (ppmFuse) {Fuse $1{\times}1$\\[1pt]{\tiny $254{\to}128$}};
+
+\draw[subarr] (inE32) -- (ppmRed);
+\draw[semithick, draw=lineGray!90] (ppmRed.east) -- (ppmSplit);
+\foreach \p in {p0, p1, p2, p3} {
+  \draw[subarr] (ppmSplit) |- (\p.west);
+  \draw[subarr] (\p.east) -- (\p.east -| ppmCat.west);
+}
+\draw[subarr] (ppmCat) -- (ppmFuse);
+
+
+% ── Panel (c): Legend & Specifications ─────────────────────────────────
+\draw[fill=panelBg, draw=panelBorder, rounded corners=4pt, semithick]
+  (15.90, \panelBot) rectangle (18.75, \panelTop);
+\node[anchor=north west, font=\scriptsize\bfseries, text=black!80]
+  at (16.08, \panelTop-0.10) {Legend};
+
+\node[enc, minimum width=0.46cm, minimum height=0.25cm] (lg1) at (16.32, -2.35) {};
+\node[font=\tiny, text=black!85, right=3pt of lg1] {Encoder Stage ($E_s$)};
+
+\node[dec, minimum width=0.46cm, minimum height=0.25cm] (lg2) at (16.32, -2.77) {};
+\node[font=\tiny, text=black!85, right=3pt of lg2] {Decoder Stage ($D_r$)};
+
+\node[blk, minimum width=0.46cm, minimum height=0.25cm] (lg3) at (16.32, -3.19) {};
+\node[font=\tiny, text=black!85, right=3pt of lg3] {$G_2$-Ridge Block};
+
+\node[ppm, minimum width=0.46cm, minimum height=0.25cm] (lg4) at (16.32, -3.61) {};
+\node[font=\tiny, text=black!85, right=3pt of lg4] {LitePPM Context};
+
+\draw[skiparr] (16.08, -4.02) -- (16.56, -4.02);
+\node[font=\tiny, text=black!85, anchor=west] at (16.64, -4.02) {Lateral Skip ($1{\times}1$)};
+
+\draw[guidearr] (16.08, -4.36) -- (16.56, -4.36);
+\node[font=\tiny, text=black!85, anchor=west] at (16.64, -4.36) {Optional Guide $\mathbf{I}$};
+
+\end{tikzpicture}
+\end{document}

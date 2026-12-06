@@ -19,19 +19,33 @@ IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
+DEFAULT_SOURCE_MAP = {
+    r"^CRACK500": "CRACK500",
+    r"^GAPS384": "GAPS384",
+    r"^cracktree": "CrackTree200",
+    r"^DeepCrack": "DeepCrack",
+    r"^Rissbilder": "Rissbilder",
+    r"^Volker": "Volker",
+    r"^CFD": "CFD",
+    r"^Ceramic": "Ceramic",
+    r"^noncrack": "noncrack",
+    r"^[a-h]_": "Masonry",
+}
+
 
 # --------------------------------------------------------------------------- indexing
 def infer_source(stem: str, source_map: dict[str, str] | None = None) -> str:
     """Map a filename stem to its source sub-dataset.
 
-    `source_map` is {regex: name}, checked in order. Without it, the source is the
-    leading alphabetic token of the stem ("CFD_012" -> "CFD", "Volker_3" -> "Volker").
-    Check the printed counts against the CrackSeg9k paper before trusting this.
+    `source_map` is {regex: name}, checked in order. Without it, `DEFAULT_SOURCE_MAP`
+    normalises CrackSeg9k prefixes (`CRACK500`, `GAPS384`, `CrackTree200`, `Masonry`),
+    falling back to the leading alphabetic token of the stem.
     """
-    if source_map:
-        for pattern, name in source_map.items():
-            if re.search(pattern, stem, flags=re.IGNORECASE):
-                return name
+    smap = source_map if source_map is not None else DEFAULT_SOURCE_MAP
+    for pattern, name in smap.items():
+        if re.search(pattern, stem, flags=re.IGNORECASE):
+            return name
+    if source_map is not None:
         return "unknown"
     m = re.match(r"([A-Za-z]+)", stem)
     return m.group(1) if m else "unknown"
@@ -78,7 +92,13 @@ def write_split(path: Path, items):
 
 
 def read_split(path: str | Path):
-    return [tuple(line.split("\t")) for line in Path(path).read_text().splitlines() if line]
+    rows = []
+    for line in Path(path).read_text().splitlines():
+        if not line:
+            continue
+        img_p, mask_p, src = line.split("\t")
+        rows.append((img_p.replace("\\", "/"), mask_p.replace("\\", "/"), src))
+    return rows
 
 
 # --------------------------------------------------------------------------- io
@@ -144,7 +164,7 @@ def corrupt(img: np.ndarray, kind: str, level: float, seed: int = 0) -> np.ndarr
         f = cv2.filter2D(f, -1, k)
     elif kind == "jpeg":
         ok, enc = cv2.imencode(".jpg", img[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, int(level)])
-        f = cv2.imdecode(enc, cv2.IMREAD_COLOR)[..., ::-1].astype(np.float32)
+        f = cv2.imdecode(enc, cv2.IMREAD_COLOR)[..., ::-1].astype(np.uint8).astype(np.float32)
     elif kind == "bright":
         f = f * level
     else:

@@ -1,0 +1,23 @@
+# E13 Steerable Gaussian (G-Family) expansion under the exact E2 protocol (plus orientation/loss upgrades).
+exp: E13_gkernels
+base: configs/base.yaml
+seeds: [0, 1, 2]
+runs:
+  # --- Pure block comparison on ResNet-18 (matches E2_kernel protocol exactly) ---
+  - {name: g_jet,            set: [model.block=g_jet]}             # G0 + G1 + G2 steerable 2-Jet with quadrature local energy
+  - {name: g2_g4,            set: [model.block=g2_g4]}             # Canny-optimal G2 + G4 steerable ridge (55 deg beamwidth)
+  - {name: g2_eigen,         set: [model.block=g2_eigen]}          # Closed-form Hessian principal curvatures & junction det(H)
+  - {name: g2_aniso_fast,    set: [model.block=g2_aniso_fast]}     # Shared-theta separable G2 ridge + tangent diffusion
+  - {name: g2_lerf,          set: [model.block=g2_lerf]}           # LeRF-corrected O(2k) separable steerable ridge + non-negative tangent diffusion
+  - {name: aniso_lerf,       set: [model.block=aniso_lerf]}        # Exact LeRF (CVPR'23/TPAMI'25) kxk steerable Gaussian
+  # --- With pre-ReLU residual, init_gamma=0.1, and structure-tensor orientation supervision ---
+  - {name: g_jet_sup,        set: [model.block=g_jet, model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2]}
+  - {name: g2_g4_sup,        set: [model.block=g2_g4, model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2]}
+  - {name: g2_lerf_sup,      set: [model.block=g2_lerf, model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2]}
+  # --- MobileNetV3-Large top G-family variants ---
+  - {name: mbv3_g_jet,       set: [model.encoder=mobilenetv3_large_100, model.block=g_jet]}
+  - {name: mbv3_g2_g4,       set: [model.encoder=mobilenetv3_large_100, model.block=g2_g4]}
+  - {name: mbv3_g2_eigen,    set: [model.encoder=mobilenetv3_large_100, model.block=g2_eigen]}
+  - {name: mbv3_g2_lerf,     set: [model.encoder=mobilenetv3_large_100, model.block=g2_lerf]}
+  - {name: mbv3_g2_lerf_sup, set: [model.encoder=mobilenetv3_large_100, model.block=g2_lerf, model.init_gamma=0.1, model.post_relu=false, loss.orient=0.2]}
+

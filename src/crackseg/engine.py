@@ -32,8 +32,11 @@ def device_of(cfg):
 
 
 def run_dir(cfg) -> Path:
-    name = cfg.get("name") or f"{cfg['model']['name'].replace(':', '-')}_s{cfg['seed']}"
-    d = Path(cfg.get("out_dir", "runs")) / cfg.get("exp", "default") / name
+    if cfg.get("run_dir"):
+        d = Path(cfg["run_dir"])
+    else:
+        name = cfg.get("name") or f"{cfg['model']['name'].replace(':', '-')}_s{cfg['seed']}"
+        d = Path(cfg.get("out_dir", "runs")) / cfg.get("exp", "default") / name
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -135,7 +138,7 @@ def train(cfg: dict) -> Path:
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
             with torch.autocast(device.type, enabled=use_amp):
                 logits = model(x)
-            loss, _ = loss_fn(logits.float(), y)
+            loss, _ = loss_fn(logits.float(), y, model)
             scaler.scale(loss / accum).backward()
             run_loss += loss.item()
             if (i + 1) % accum == 0:

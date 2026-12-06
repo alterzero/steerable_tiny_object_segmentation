@@ -1,0 +1,12 @@
+# E11 Block x Loss interaction: does the steerable block need a topology-aware loss?
+exp: E11_cross
+base: configs/base.yaml
+seeds: [0, 1, 2]
+runs:
+  - {name: none_bcdice,         set: [model.block=none]}
+  - {name: g2ridge_bcdice,      set: []}
+  - {name: none_cldice,         set: [model.block=none, loss.cldice=1.0]}
+  - {name: g2ridge_cldice,      set: [loss.cldice=1.0]}
+  # Width-calibrated skeleton + boundary regularisation (resolves ribbon-dilation loophole)
+  - {name: none_cldice_cal,     set: [model.block=none, loss.cldice_cal=0.2, loss.boundary=0.2]}
+  - {name: g2ridge_cldice_cal,  set: [loss.cldice_cal=0.2, loss.boundary=0.2]}

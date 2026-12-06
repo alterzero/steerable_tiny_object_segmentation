@@ -1,0 +1,275 @@
+% Fig. 2: Steerable Ridge Block (G2-Ridge) detailed architecture (Publication Quality)
+\documentclass[tikz,border=4pt]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds}
+\usepackage{amsmath,amssymb}
+\usepackage[T1]{fontenc}
+\usepackage{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+
+% Color Palette
+\definecolor{basisBlue}{HTML}{1F618D}
+\definecolor{basisLight}{HTML}{EBF5FB}
+\definecolor{headGold}{HTML}{9A7D0A}
+\definecolor{headBorder}{HTML}{B7950B}
+\definecolor{headLight}{HTML}{FEF9E7}
+\definecolor{steerPurp}{HTML}{6C3483}
+\definecolor{steerLight}{HTML}{F5EEF8}
+\definecolor{scaleTeal}{HTML}{117864}
+\definecolor{scaleLight}{HTML}{E8F8F5}
+\definecolor{projSlate}{HTML}{2C3E50}
+\definecolor{projLight}{HTML}{EBEDEF}
+\definecolor{resGreen}{HTML}{1E8449}
+\definecolor{resLight}{HTML}{EAFAF1}
+\definecolor{lineGray}{HTML}{475569}
+\definecolor{lobePos}{HTML}{2980B9}
+\definecolor{lobeNeg}{HTML}{C0392B}
+
+% Inline 2D filter kernel glyphs (auto-sized with text, zero overlap possible)
+\newcommand{\iconGxx}{%
+  \tikz[baseline=-0.45ex]{
+    \fill[lobePos!40] (-0.15,-0.12) rectangle (-0.05,0.12);
+    \fill[lobeNeg!75] (-0.05,-0.12) rectangle ( 0.05,0.12);
+    \fill[lobePos!40] ( 0.05,-0.12) rectangle ( 0.15,0.12);
+    \draw[black!55,very thin] (-0.15,-0.12) rectangle (0.15,0.12);
+  }%
+}
+\newcommand{\iconGxy}{%
+  \tikz[baseline=-0.45ex]{
+    \fill[lobePos!60] (-0.15, 0.00) rectangle (0.00, 0.12);
+    \fill[lobeNeg!60] ( 0.00, 0.00) rectangle (0.15, 0.12);
+    \fill[lobeNeg!60] (-0.15,-0.12) rectangle (0.00, 0.00);
+    \fill[lobePos!60] ( 0.00,-0.12) rectangle (0.15, 0.00);
+    \draw[black!55,very thin] (-0.15,-0.12) rectangle (0.15,0.12);
+  }%
+}
+\newcommand{\iconGyy}{%
+  \tikz[baseline=-0.45ex]{
+    \fill[lobePos!40] (-0.15, 0.04) rectangle (0.15, 0.12);
+    \fill[lobeNeg!75] (-0.15,-0.04) rectangle (0.15, 0.04);
+    \fill[lobePos!40] (-0.15,-0.12) rectangle (0.15,-0.04);
+    \draw[black!55,very thin] (-0.15,-0.12) rectangle (0.15,0.12);
+  }%
+}
+\newcommand{\iconRperp}{%
+  \tikz[baseline=-0.55ex, rotate=32]{
+    \fill[lobePos!40] (-0.16,-0.13) rectangle (-0.05,0.13);
+    \fill[lobeNeg!75] (-0.05,-0.13) rectangle ( 0.05,0.13);
+    \fill[lobePos!40] ( 0.05,-0.13) rectangle ( 0.16,0.13);
+    \draw[steerPurp!85,very thin] (-0.16,-0.13) rectangle (0.16,0.13);
+  }%
+}
+\newcommand{\iconRpar}{%
+  \tikz[baseline=-0.55ex, rotate=32]{
+    \fill[lobePos!40] (-0.16, 0.04) rectangle (0.16, 0.13);
+    \fill[lobeNeg!75] (-0.16,-0.04) rectangle (0.16, 0.04);
+    \fill[lobePos!40] (-0.16,-0.13) rectangle (0.16,-0.04);
+    \draw[steerPurp!85,very thin] (-0.16,-0.13) rectangle (0.16,0.13);
+  }%
+}
+
+\begin{document}
+\begin{tikzpicture}[
+  >=Stealth,
+  font=\sffamily,
+  card/.style={
+    draw, rounded corners=3pt, thick, inner sep=4.5pt, align=center
+  },
+  subbox/.style={
+    draw=lineGray!80, fill=white, rounded corners=2pt, semithick,
+    font=\tiny\bfseries, text=black!85, inner sep=3.2pt, align=center
+  },
+  opcirc/.style={
+    draw=lineGray, fill=white, circle, thick,
+    minimum size=0.46cm, inner sep=0pt, font=\scriptsize\bfseries, align=center
+  },
+  arr/.style={->, thick, draw=lineGray},
+  resarr/.style={->, very thick, draw=resGreen!85},
+]
+
+% ======================================================================
+% 0. INPUT FEATURE TENSOR x
+% ======================================================================
+\node[card, draw=lineGray!85, fill=projLight!70,
+      minimum width=1.35cm, minimum height=1.20cm, font=\scriptsize\bfseries] (xin) at (0, 0)
+  {Input $\mathbf{x}$\\[2pt]{\tiny $(B, C, H_r, W_r)$}};
+
+\coordinate[right=0.38cm of xin.east] (split);
+\draw[thick, draw=lineGray] (xin.east) -- (split);
+\fill[lineGray] (split) circle (1.8pt);
+
+
+% ======================================================================
+% 1. UPPER BRANCH: SEPARABLE G2 BASIS BANK
+% ======================================================================
+\node[subbox, draw=basisBlue!75, minimum width=1.65cm, minimum height=1.55cm]
+  (sep1d) at ($(split)+(1.40, 1.35)$)
+  {Depthwise\\1-D Passes\\[2pt]{\tiny $1{\times}k$ horiz.}\\[0pt]{\tiny $k{\times}1$ vert.}\\[2pt]{\tiny $\sigma \in \{1.0, 2.0\}$}};
+
+\node[subbox, draw=basisBlue!65, minimum width=2.85cm, minimum height=0.44cm,
+      align=left, right=0.38cm of sep1d] (gxy)
+  {\iconGxy\hspace{0.45em}$G_{xy} = d_1(y)\cdot d_1(x)$};
+
+\node[subbox, draw=basisBlue!65, minimum width=2.85cm, minimum height=0.44cm,
+      align=left, above=0.14cm of gxy] (gxx)
+  {\iconGxx\hspace{0.45em}$G_{xx} = g(y)\cdot d_2(x)$};
+
+\node[subbox, draw=basisBlue!65, minimum width=2.85cm, minimum height=0.44cm,
+      align=left, below=0.14cm of gxy] (gyy)
+  {\iconGyy\hspace{0.45em}$G_{yy} = d_2(y)\cdot g(x)$};
+
+\node[anchor=south west, font=\scriptsize\bfseries, text=basisBlue, inner sep=1pt]
+  (hdrBasis) at ($(sep1d.north west)+(0, 0.16)$)
+  {Separable $G_2$ Basis Bank\;\;{\tiny\normalfont\itshape (fixed buffers, $\mathcal{O}(2k)$ MACs)}};
+
+\begin{scope}[on background layer]
+  \node[fit=(sep1d)(gxx)(gyy)(hdrBasis), fill=basisLight!80, draw=basisBlue!75,
+        rounded corners=4pt, thick, inner sep=5pt] (boxBasis) {};
+\end{scope}
+
+\draw[arr] (split) |- (sep1d.west);
+\draw[arr] (sep1d.east) |- (gxx.west);
+\draw[arr] (sep1d.east) -- (gxy.west);
+\draw[arr] (sep1d.east) |- (gyy.west);
+
+
+% ======================================================================
+% 2. LOWER BRANCH: LIGHTWEIGHT PARAMETER HEAD
+% ======================================================================
+\node[subbox, draw=headBorder!85, minimum width=1.65cm, minimum height=0.95cm]
+  (phead) at ($(split)+(1.40, -1.25)$)
+  {DW $3{\times}3$ + BN\\+ ReLU\\[1pt]PW $1{\times}1$};
+
+\node[draw=headBorder!85, fill=white, rounded corners=1.8pt, densely dashed,
+      font=\tiny, text=black!80, inner sep=2.2pt, align=center, below=0.22cm of phead] (guide)
+  {Guide $\mathbf{I}$ (optional)};
+\draw[->, densely dashed, semithick, draw=headGold] (guide.north) -- (phead.south);
+
+\coordinate[right=0.24cm of phead.east] (psplit);
+\draw[thick, draw=lineGray] (phead.east) -- (psplit);
+\fill[lineGray] (psplit) circle (1.5pt);
+
+\node[subbox, draw=steerPurp!70, fill=steerLight!65, minimum width=2.85cm, minimum height=0.58cm,
+      anchor=west] (orientBox) at ($(psplit)+(0.24, 0.35)$)
+  {$\ell_2$-Norm $\to (c_2, s_2)$\\[1pt]{\tiny $(\cos 2\theta,\; \sin 2\theta),\;\; G{=}4\text{ groups}$}};
+
+\node[subbox, draw=scaleTeal!70, fill=scaleLight!65, minimum width=2.85cm, minimum height=0.58cm,
+      anchor=west] (scaleBox) at ($(psplit)+(0.24, -0.52)$)
+  {$\text{Softmax}(\cdot) \to \mathbf{w}_\sigma$\\[1pt]{\tiny scale weights,\;\; $S{=}2\text{ scales}$}};
+
+\node[anchor=south west, font=\scriptsize\bfseries, text=headGold, inner sep=1pt]
+  (hdrParam) at ($(phead.north west)+(0, 0.45)$)
+  {Parameter Prediction Head\;\;{\tiny\normalfont\itshape ($(2{+}S){\times}G$ channels)}};
+
+\begin{scope}[on background layer]
+  \node[fit=(phead)(guide)(orientBox)(scaleBox)(hdrParam), fill=headLight!80, draw=headBorder!85,
+        rounded corners=4pt, thick, inner sep=5pt] (boxParam) {};
+\end{scope}
+
+\draw[arr] (split) |- (phead.west);
+\draw[arr] (psplit) |- (orientBox.west);
+\draw[arr] (psplit) |- (scaleBox.west);
+
+
+% ======================================================================
+% 3. ANALYTIC STEERING (EQS. 2-3)
+% ======================================================================
+\node[subbox, draw=steerPurp!75, minimum width=4.65cm, minimum height=0.80cm,
+      align=left, anchor=west] (rperp) at ($(boxBasis.east |- gxy)+(3.15, 0.45)$)
+  {\iconRperp\hspace{0.55em}\begin{tabular}[c]{@{}l@{}}
+    \textbf{Cross-Crack Ridge Response ($R_\perp$):}\\[1pt]
+    {\tiny $R_\perp(\theta) = \tfrac{1}{2}(1{-}c_2)R_{xx} - s_2 R_{xy} + \tfrac{1}{2}(1{+}c_2)R_{yy}$}
+  \end{tabular}};
+
+\node[subbox, draw=steerPurp!75, minimum width=4.65cm, minimum height=0.80cm,
+      align=left, below=0.18cm of rperp] (rpar)
+  {\iconRpar\hspace{0.55em}\begin{tabular}[c]{@{}l@{}}
+    \textbf{Along-Crack Tangent Response ($R_\parallel$):}\\[1pt]
+    {\tiny $R_\parallel(\theta) = \tfrac{1}{2}(1{+}c_2)R_{xx} + s_2 R_{xy} + \tfrac{1}{2}(1{-}c_2)R_{yy}$}
+  \end{tabular}};
+
+\node[anchor=south west, font=\scriptsize\bfseries, text=steerPurp, inner sep=1pt]
+  (hdrSteer) at ($(rperp.north west)+(0, 0.14)$)
+  {Analytic Steering (Eqs.\,2--3)\;\;{\tiny\normalfont\itshape (closed-form)}};
+
+\begin{scope}[on background layer]
+  \node[fit=(rperp)(rpar)(hdrSteer), fill=steerLight!80, draw=steerPurp!80,
+        rounded corners=4pt, thick, inner sep=5pt] (boxSteer) {};
+\end{scope}
+
+% Connect Basis Bank -> Analytic Steering
+\draw[arr] (boxBasis.east |- gxy) -- (boxSteer.west |- gxy)
+  node[midway, above=2pt, font=\tiny\bfseries, text=basisBlue] {$\{R_{xx}, R_{xy}, R_{yy}\}$}
+  node[midway, below=2pt, font=\tiny, text=basisBlue!90] {$(B,G,C/G,S,3,H_r,W_r)$};
+
+% Connect Orientation (c2, s2) -> Analytic Steering
+\draw[arr, draw=steerPurp!90] (orientBox.east) -| (boxSteer.south)
+  node[pos=0.30, above=1pt, font=\tiny\bfseries, text=steerPurp]
+  {orientation $(c_2, s_2)$};
+
+
+% ======================================================================
+% 4. MULTI-SCALE SOFT AGGREGATION & CONCAT (SIDE-BY-SIDE, ZERO CROSSING)
+% ======================================================================
+\node[subbox, draw=scaleTeal!75, minimum width=2.45cm, minimum height=1.15cm,
+      anchor=west] (scalesum) at ($(boxSteer.east |- gxy)+(1.55, 0)$)
+  {Scale-Weighted Sum\\[3pt]{\tiny $\displaystyle\sum_{s=1}^{S} w_{\sigma_s} \cdot \bigl[R_\perp^{(\sigma_s)}, R_\parallel^{(\sigma_s)}\bigr]$}};
+
+\node[subbox, draw=scaleTeal!75, fill=white, minimum width=1.85cm, minimum height=1.15cm,
+      right=0.35cm of scalesum] (concat)
+  {Concat\\[2pt]{\tiny $(R_\perp \Vert R_\parallel)$}\\[2pt]{\tiny $(B, 2C, H_r, W_r)$}};
+
+\node[anchor=south west, font=\scriptsize\bfseries, text=scaleTeal, inner sep=1pt]
+  (hdrScale) at ($(scalesum.north west)+(0, 0.16)$)
+  {Multi-Scale Soft Aggregation};
+
+\begin{scope}[on background layer]
+  \node[fit=(scalesum)(concat)(hdrScale), fill=scaleLight!80, draw=scaleTeal!80,
+        rounded corners=4pt, thick, inner sep=5pt] (boxScale) {};
+\end{scope}
+
+% Connect Analytic Steering -> Scale-Weighted Sum -> Concat
+\draw[arr] (boxSteer.east |- scalesum) -- (scalesum.west)
+  node[midway, above=2pt, font=\tiny\bfseries, text=steerPurp] {$[R_\perp, R_\parallel]$};
+\draw[arr] (scalesum.east) -- (concat.west);
+
+% Connect Scale Weights w_sigma -> Scale-Weighted Sum.south (completely unobstructed!)
+\draw[arr, draw=scaleTeal!90] (scaleBox.east) -| (scalesum.south)
+  node[pos=0.35, below=2pt, font=\tiny\bfseries, text=scaleTeal]
+  {soft scale weights $\mathbf{w}_\sigma \in \Delta^{S-1}$};
+
+
+% ======================================================================
+% 5. OUTPUT PROJECTION, ZERO-INIT BN & RESIDUAL CONNECTION
+% ======================================================================
+\node[card, fill=projLight, draw=projSlate, text=projSlate,
+      minimum width=1.65cm, minimum height=1.25cm, font=\scriptsize\bfseries,
+      right=0.65cm of boxScale.east |- xin] (proj)
+  {PW $1{\times}1$\\[1pt]{\tiny $2C \to C$}\\[3pt]
+   BatchNorm\\[1pt]{\tiny $\gamma{=}0$ at init}};
+
+\draw[arr] (concat.east) -- ++(0.32, 0) |- (proj.west);
+
+% Residual Addition & ReLU
+\node[opcirc, draw=resGreen, fill=resLight, text=resGreen, right=0.45cm of proj] (add) {$+$};
+\node[card, fill=resGreen, draw=resGreen!80!black, text=white,
+      minimum width=0.90cm, minimum height=0.72cm, font=\scriptsize\bfseries,
+      right=0.42cm of add] (relu) {ReLU};
+
+\node[card, draw=lineGray!85, fill=projLight!70,
+      minimum width=1.35cm, minimum height=1.20cm, font=\scriptsize\bfseries,
+      right=0.45cm of relu] (yout)
+  {Output $\mathbf{y}$\\[2pt]{\tiny $(B, C, H_r, W_r)$}};
+
+\draw[arr] (proj.east) -- (add.west);
+\draw[arr] (add.east) -- (relu.west);
+\draw[arr] (relu.east) -- (yout.west);
+
+% Outer Identity Shortcut (cleanly routed above all blocks)
+\coordinate (topRail) at ($(boxBasis.north)+(0, 0.42)$);
+\draw[resarr] (split) |- (topRail) -| (add.north)
+  node[pos=0.26, above=2pt, font=\scriptsize\bfseries, text=resGreen]
+  {Identity Shortcut $\mathbf{x}$ (exact identity mapping at initialisation via $\gamma{=}0$)};
+
+\end{tikzpicture}
+\end{document}
